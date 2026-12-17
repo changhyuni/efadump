@@ -1,0 +1,271 @@
+//go:build linux
+
+package main
+
+import (
+	"bytes"
+	"context"
+	_ "embed"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"runtime"
+	"time"
+
+	"github.com/cilium/ebpf"
+	"github.com/cilium/ebpf/link"
+	"github.com/cilium/ebpf/ringbuf"
+	"github.com/cilium/ebpf/rlimit"
+	"golang.org/x/sys/unix"
+)
+
+//go:embed bpf/trace.o
+var object []byte
+
+func loadSpec(pid uint32, driver, ofi bool) (*ebpf.CollectionSpec, error) {
+	if pid == 0 || pid > 1<<31-1 || (!driver && !ofi) {
+		return nil, errors.New("invalid PID or empty probe set")
+	}
+	spec, err := ebpf.LoadCollectionSpecFromReader(bytes.NewReader(object))
+	if err != nil {
+		return nil, err
+	}
+	if !driver {
+		delete(spec.Programs, "k_enter")
+		delete(spec.Programs, "k_leave")
+	}
+	if !ofi {
+		delete(spec.Programs, "u_enter")
+		delete(spec.Programs, "u_leave")
+	}
+	p := spec.Variables["target_pid"]
+	if p == nil {
+		return nil, errors.New("missing BPF target_pid")
+	}
+	if err := p.Set(pid); err != nil {
+		return nil, err
+	}
+	return spec, nil
+}
+
+type links []link.Link
+
+func (ls *links) close() {
+	for i := len(*ls) - 1; i >= 0; i-- {
+		(*ls)[i].Close()
+	}
+	*ls = nil
+}
+func (ls *links) driver(c *ebpf.Collection, log io.Writer) error {
+	for _, p := range driverProbes {
+		opts := &link.KprobeOptions{Cookie: p.cookie}
+		out, err := link.Kretprobe(p.name, c.Programs["k_leave"], opts)
+		if err == nil {
+			var in link.Link
+			in, err = link.Kprobe(p.name, c.Programs["k_enter"], opts)
+			if err == nil {
+				*ls = append(*ls, out, in)
+				fmt.Fprintln(log, "driver attached", p.name)
+				continue
+			}
+			out.Close()
+		}
+		if p.cookie != opDMA {
+			return fmt.Errorf("attach %s (check EFA module and BPF privileges): %w", p.name, err)
+		}
+		fmt.Fprintf(log, "warning: no DMA-BUF driver coverage: %v\n", err)
+	}
+	return nil
+}
+
+func (ls *links) provider(c *ebpf.Collection, pid int, path string, ps []probe, log io.Writer) error {
+	ex, err := link.OpenExecutable(path)
+	if err != nil {
+		return err
+	}
+	opts := &link.UprobeMultiOptions{PID: uint32(pid)}
+	for _, p := range ps {
+		opts.Addresses = append(opts.Addresses, p.offset)
+		opts.Cookies = append(opts.Cookies, p.cookie)
+	}
+	out, err := ex.UretprobeMulti(nil, c.Programs["u_leave"], opts)
+	if err != nil {
+		return fmt.Errorf("uretprobe.multi (requires kernel support, typically Linux 6.6+): %w", err)
+	}
+	*ls = append(*ls, out)
+	in, err := ex.UprobeMulti(nil, c.Programs["u_enter"], opts)
+	if err != nil {
+		return fmt.Errorf("uprobe.multi: %w", err)
+	}
+	*ls = append(*ls, in)
+	fmt.Fprintf(log, "OFI image=%q probes=%d:", path, len(ps))
+	for _, p := range ps {
+		fmt.Fprintf(log, " %s", p.name)
+	}
+	fmt.Fprintln(log)
+	return nil
+}
+func reportIssues(m *ebpf.Map, log io.Writer) {
+	for i, label := range []string{"ring_dropped", "map_failures", "orphan_exits", "bad_metadata", "stale_calls"} {
+		var cpus []uint64
+		if err := m.Lookup(uint32(i), &cpus); err != nil {
+			fmt.Fprintf(log, "%s=unknown ", label)
+			continue
+		}
+		var n uint64
+		for _, v := range cpus {
+			n += v
+		}
+		fmt.Fprintf(log, "%s=%d ", label, n)
+	}
+	fmt.Fprintln(log)
+}
+func exited(fd int) (bool, error) {
+	fds := []unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}
+	n, err := unix.Poll(fds, 0)
+	if errors.Is(err, unix.EINTR) {
+		return false, nil
+	}
+	return n > 0, err
+}
+
+func live(ctx context.Context, t target, duration time.Duration, o *output, log io.Writer) error {
+	if runtime.GOARCH != "amd64" {
+		return errors.New("this BPF object targets Linux x86-64")
+	}
+	if err := checkPID(t.pid); err != nil {
+		return err
+	}
+	if duration <= 0 {
+		return errors.New("duration must be positive")
+	}
+	driver := t.layer == "driver" || t.layer == "both"
+	ofi := t.layer == "ofi" || t.layer == "both"
+	if !driver && !ofi {
+		return errors.New("choose --layer driver, ofi, or both")
+	}
+	if !ofi && (t.lib != "" || t.symbols != "") {
+		return errors.New("select --layer ofi or both to use --lib or --symbols")
+	}
+	fd, err := unix.PidfdOpen(t.pid, 0)
+	if err != nil {
+		return fmt.Errorf("open pidfd: %w", err)
+	}
+	defer unix.Close(fd)
+	var ps []probe
+	var file *os.File
+	if ofi {
+		path, err := mappedLibrary(t.pid, t.lib)
+		if err != nil {
+			return err
+		}
+		file, err = os.Open(path)
+		if err != nil {
+			return err
+		}
+		defer file.Close()
+		// Pin the selected inode across ELF inspection and both attachments.
+		t.lib = fmt.Sprintf("/proc/self/fd/%d", file.Fd())
+		if _, err = mappedLibrary(t.pid, t.lib); err != nil {
+			return err
+		}
+		ps, err = probeList(t.lib, t.symbols)
+		if err != nil {
+			return err
+		}
+		if len(ps) == 0 {
+			return errors.New("no supported EFA symbols in mapped image, use matching --symbols debuginfo or hook")
+		}
+	}
+	if _, err := os.Stat("/sys/kernel/btf/vmlinux"); err != nil {
+		return fmt.Errorf("CO-RE requires kernel BTF: %w", err)
+	}
+	spec, err := loadSpec(uint32(t.pid), driver, ofi)
+	if err != nil {
+		return err
+	}
+	if err = rlimit.RemoveMemlock(); err != nil {
+		fmt.Fprintln(log, "warning: memlock:", err)
+	}
+	c, err := ebpf.NewCollection(spec)
+	if err != nil {
+		return fmt.Errorf("load BPF programs (check kernel capabilities and probe support): %w", err)
+	}
+	defer c.Close()
+	reader, err := ringbuf.NewReader(c.Maps["events"])
+	if err != nil {
+		return err
+	}
+	defer reader.Close()
+	var mono unix.Timespec
+	if err := unix.ClockGettime(unix.CLOCK_MONOTONIC, &mono); err != nil {
+		return err
+	}
+	boot := time.Now().UTC().Add(-time.Duration(mono.Nano()))
+	if dead, err := exited(fd); err != nil || dead {
+		return errors.New("target exited before attach or pidfd unavailable")
+	}
+	var ls links
+	defer ls.close()
+	if driver {
+		if err = ls.driver(c, log); err != nil {
+			return err
+		}
+	}
+	if ofi {
+		if err = ls.provider(c, t.pid, t.lib, ps, log); err != nil {
+			return err
+		}
+	}
+	fmt.Fprintf(log, "tracing host pid=%d layer=%s duration=%s UTC\n", t.pid, t.layer, duration)
+	done := make(chan struct{})
+	stopped := make(chan struct{})
+	// Detach producers before Flush, even if stdout is slow or the ring stays busy.
+	go func() {
+		defer close(stopped)
+		timer := time.NewTimer(duration)
+		defer timer.Stop()
+		tick := time.NewTicker(100 * time.Millisecond)
+		defer tick.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-ctx.Done():
+			case <-timer.C:
+			case <-tick.C:
+				if dead, err := exited(fd); !dead && err == nil {
+					continue
+				}
+			}
+			ls.close()
+			if err := reader.Flush(); err != nil {
+				reader.Close()
+			}
+			return
+		}
+	}()
+	defer func() { close(done); <-stopped; ls.close(); reportIssues(c.Maps["issues"], log) }()
+	var rec ringbuf.Record
+	for {
+		err := reader.ReadInto(&rec)
+		if errors.Is(err, ringbuf.ErrFlushed) {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		ev, err := decode(rec.RawSample, boot, uint32(t.pid))
+		if err != nil {
+			return err
+		}
+		if err = o.emit(ev); err != nil {
+			return err
+		}
+	}
+	if o.seen == 0 {
+		fmt.Fprintln(log, "No matching returns in this window. Check MR caching, provider path, timing and symbol coverage.")
+	}
+	return nil
+}

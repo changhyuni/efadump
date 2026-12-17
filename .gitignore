@@ -1,0 +1,14 @@
+/bin/
+/bpf/*.o
+*.log
+*.jsonl
+
+*.pcap
+*.pcapng
+!examples/efadump-demo.pcapng
+!examples/sockets-loopback.pcapng
+/dist/
+.DS_Store
+/efadump.bundle
+/SHA256SUMS
+/node_modules/
