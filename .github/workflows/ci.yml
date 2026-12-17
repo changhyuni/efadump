@@ -1,0 +1,46 @@
+name: Test efadump
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "stable"
+      - name: Install build tools and Wireshark CLI
+        run: |
+          sudo apt-get update
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends build-essential clang binutils linux-libc-dev libbpf-dev tshark
+      - name: Build and run offline tests
+        run: |
+          go mod download
+          go mod verify
+          make CLANG=/usr/bin/clang
+          make test
+          go test -race ./...
+          make example
+          git diff --exit-code -- examples/efadump-demo.pcapng
+      - name: Inspect captures with TShark
+        run: make test-wireshark test-extcap
+  libfabric:
+    runs-on: ubuntu-24.04
+    container: debian:trixie
+    timeout-minutes: 15
+    env:
+      DEBIAN_FRONTEND: noninteractive
+    steps:
+      - name: Install libfabric and toolchain
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates golang-go build-essential clang linux-libc-dev libbpf-dev libfabric-dev libfabric-bin pkg-config python3
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Run sockets and memory registration tests
+        run: make smoke
