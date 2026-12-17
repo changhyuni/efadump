@@ -3,6 +3,9 @@
 </p>
 <h1 align="center">efadump</h1>
 <p align="center"><strong>AWS EFA를 쓰는 프로세스의 메모리 등록과 통신 요청을 Wireshark에서 추적합니다.</strong></p>
+<p align="center">
+  <a href="https://github.com/changhyuni/efadump/actions/workflows/ci.yml"><img src="https://github.com/changhyuni/efadump/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+</p>
 
 [English](README.md) · [변경 이력](CHANGELOG.md)
 
@@ -63,7 +66,7 @@ Linux x86-64에서는 일반 계정으로 `bash scripts/install-wireshark.sh`를
 
 ## 1. EFA 없이 바로 실행하기
 
-소스를 빌드한 뒤 저장소 루트에서 실행한다. Go로 만든 정적 실행 파일 안에 BPF 오브젝트가 들어 있다. 데모에는 root 권한이나 libfabric이 필요 없다.
+처음 빌드할 때는 [소스에서 빌드](#5-소스에서-빌드)를 따라 진행한 뒤 저장소 루트에서 실행한다. Go로 만든 정적 실행 파일 안에 BPF 오브젝트가 들어 있다. 데모에는 root 권한이나 libfabric이 필요 없다.
 
 ```bash
 ./bin/efadump demo
@@ -190,10 +193,11 @@ sudo ./bin/efadump trace --pid "$PID" --layer ofi --duration 3s --errors
 
 ## 5. 소스에서 빌드
 
-Linux x86-64, Go 1.23 이상, BPF backend가 있는 Clang, GCC, Make, Linux UAPI 및 libbpf 개발 헤더, binutils가 필요하다. smoke에는 pkg-config와 libfabric 개발 헤더가 추가로 필요하다.
+Linux x86-64, Git, Go 1.23 이상, BPF backend가 있는 Clang, GCC, Make, Linux UAPI 및 libbpf 개발 헤더, binutils가 필요하다. smoke에는 pkg-config와 libfabric 개발 헤더가 추가로 필요하다.
 
 ```bash
-make clean
+git clone https://github.com/changhyuni/efadump.git
+cd efadump
 make
 make test
 make smoke

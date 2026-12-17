@@ -4,6 +4,9 @@
 <h1 align="center">efadump</h1>
 <p align="center"><strong>Trace AWS EFA calls from one process. Inspect the events in Wireshark.</strong></p>
 <p align="center">
+  <a href="https://github.com/changhyuni/efadump/actions/workflows/ci.yml"><img src="https://github.com/changhyuni/efadump/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+</p>
+<p align="center">
   <a href="README.ko.md">한국어</a> ·
   <a href="examples/efadump-demo.pcapng">Example capture</a> ·
   <a href="docs/USAGE.md">Capture guide</a> ·
@@ -34,7 +37,9 @@ Read the operation size in **Info** or the JSON `bytes` field. Wireshark's **Len
 On Linux x86-64 use Go 1.23+, Make, GCC, Clang with a BPF backend, binutils, Linux UAPI and libbpf headers. With Go installed, the following works on Debian-based build hosts.
 
 ```bash
-sudo apt-get install build-essential clang binutils linux-libc-dev libbpf-dev
+sudo apt-get install git build-essential clang binutils linux-libc-dev libbpf-dev
+git clone https://github.com/changhyuni/efadump.git
+cd efadump
 make CLANG=/usr/bin/clang
 ./bin/efadump demo
 ./bin/efadump demo --errors -w retries.pcapng
