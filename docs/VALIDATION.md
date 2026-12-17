@@ -46,7 +46,9 @@ WebAssembly로 기본 해석 8개와 Lua 해석 11개 조건을 두 파일에서
 )
 ```
 
-Wireshark 데스크톱 GUI에서 실제 EFA 추적을 시작하는 전체 과정과 GitHub Actions 호스팅 실행기는 아직 검증 전이다.
+[GitHub Actions 실행 기록](https://github.com/changhyuni/efadump/actions/runs/50075756703)에서 커밋 `99fd773`의 두 작업이 모두 통과했다. `build`는 컴파일, Go·C 테스트, race 검사, TShark 필터와 데모 캡처를 검증했다. `libfabric`은 Debian 환경에서 sockets loopback과 MR 등록 테스트를 실행했다.
+
+Wireshark 데스크톱 GUI에서 실제 EFA 추적을 시작하는 전체 과정은 아직 검증 전이다.
 
 ## 아직 확인하지 못한 동작
 
