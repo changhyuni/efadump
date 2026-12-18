@@ -1,0 +1,108 @@
+name: Draft release
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Version matching main.go, including the leading v
+        type: string
+        required: true
+
+permissions:
+  contents: read
+concurrency:
+  group: draft-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.check.outputs.tag }}
+      commit: ${{ steps.check.outputs.commit }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: check
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            test "$GITHUB_REF" = refs/heads/main
+            if git show-ref --verify --quiet "refs/tags/$TAG"; then
+              test "$(git rev-parse "refs/tags/$TAG^{commit}")" = "$(git rev-parse HEAD)"
+            fi
+          else
+            test "$GITHUB_REF" = "refs/tags/$TAG"
+          fi
+          git merge-base --is-ancestor HEAD origin/main
+          grep -Fx "const version = \"${TAG#v}\"" main.go
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+  tests:
+    needs: validate
+    uses: ./.github/workflows/ci.yml
+
+  package:
+    needs: [validate, tests]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ needs.validate.outputs.commit }}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "stable"
+          cache: false
+      - name: Build from the tested commit
+        env:
+          RELEASE_TAG: ${{ needs.validate.outputs.tag }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential clang linux-libc-dev libbpf-dev
+          go mod download
+          go mod verify
+          make CLANG=/usr/bin/clang dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: |
+            dist/efadump_*_linux_amd64.tar.gz
+            dist/SHA256SUMS
+            dist/notes.md
+          if-no-files-found: error
+          retention-days: 7
+
+  draft:
+    needs: [validate, package]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+      - name: Verify assets and create a draft for human review
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.validate.outputs.tag }}
+          COMMIT: ${{ needs.validate.outputs.commit }}
+        run: |
+          set -euo pipefail
+          file="efadump_${TAG#v}_linux_amd64.tar.gz"
+          test "$(sha256sum "$file")" = "$(cat SHA256SUMS)"
+          extra=()
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then extra+=(--verify-tag); fi
+          gh release create "$TAG" --draft --target "$COMMIT" "${extra[@]}" \
+            --title "efadump $TAG" --notes-file notes.md "$file" SHA256SUMS
