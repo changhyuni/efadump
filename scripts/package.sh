@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: BSD-2-Clause
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export LC_ALL=C TZ=UTC
+umask 022
+version=$(./bin/efadump --version)
+version=${version#efadump }
+[[ $version =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+[[ $(uname -sm) == 'Linux x86_64' ]]
+if [[ -n ${RELEASE_TAG:-} && $RELEASE_TAG != "v$version" ]]; then
+    echo "Expected v$version, received $RELEASE_TAG" >&2
+    exit 1
+fi
+name="efadump_${version}_linux_amd64"
+tmp=$(mktemp -d)
+trap 'rm -rf -- "$tmp"' EXIT
+root="$tmp/$name"
+mkdir -p "$root"/{bin,docs/assets,examples,scripts,wireshark} dist
+install -m 0755 bin/efadump "$root/bin/"
+install -m 0644 README.md README.ko.md CONTRIBUTING.md CHANGELOG.md SECURITY.md LICENSE NOTICE.txt "$root/"
+install -m 0644 docs/*.md docs/efadump.1 "$root/docs/"
+install -m 0644 docs/assets/efadump.png "$root/docs/assets/"
+install -m 0644 wireshark/efadump.lua "$root/wireshark/"
+install -m 0644 scripts/install-wireshark.sh "$root/scripts/"
+install -m 0644 examples/{efadump-demo,sockets-loopback}.pcapng "$root/examples/"
+awk -v v="$version" '/^## / {if (printing) exit; printing=($2==v); next} printing' CHANGELOG.md > "$tmp/notes.md"
+grep -q '[^[:space:]]' "$tmp/notes.md"
+tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --format=gnu \
+    -C "$tmp" -cf - "$name" | gzip -n -9 > "$tmp/$name.tar.gz"
+(
+    cd "$tmp"
+    sha256sum "$name.tar.gz" > SHA256SUMS
+    sha256sum -c SHA256SUMS
+    mkdir extracted
+    tar -xzf "$name.tar.gz" -C extracted
+    cd "extracted/$name"
+    test "$(./bin/efadump --version)" = "efadump $version"
+    test "$(./bin/efadump -r examples/efadump-demo.pcapng --count 'write and retry')" = 1
+    test "$(./bin/efadump -r examples/sockets-loopback.pcapng --count cq)" = 4
+    ./bin/efadump -i demo -w - | cmp - examples/efadump-demo.pcapng
+)
+install -m 0644 "$tmp/$name.tar.gz" "$tmp/SHA256SUMS" "$tmp/notes.md" dist/
+echo "Built and tested dist/$name.tar.gz"
