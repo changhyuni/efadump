@@ -1,0 +1,149 @@
+# Test AWS EFA on Kubernetes
+
+Use one Pod to exercise memory registration (MR). Add a second worker to check message delivery. Both tests use host memory and request **one EFA device per Pod, zero GPUs**. Run the optional eBPF test last because it ends Pod A.
+
+The manifests and event checks have offline tests. Live EFA, the optional container build and driver attachment still need verification on a test cluster. See the [local examples](../README.md) to try efadump without AWS.
+
+## 1. Preview the manifests
+
+From the root of a source checkout, use Bash and Python 3.9 or newer. This step runs locally and needs no Kubernetes credentials.
+
+```bash
+make test-examples
+cd examples/kubernetes
+export NS=efa-lab
+export IMAGE=registry.example.com/efa-lab:1
+export NODE_A=efa-worker-a
+export HUGEPAGES=512Mi
+unset NODE_B EFA_CLASS TOLERATE
+python3 lab.py render
+```
+
+The default manifest contains `efadump-a`. The following previews add a second Pod. The last command also adds a `ResourceClaimTemplate`. These inline overrides apply to a single command.
+
+```bash
+NODE_B=efa-worker-b python3 lab.py render
+NODE_B=efa-worker-b EFA_CLASS=efa.networking.k8s.aws python3 lab.py render
+```
+
+The Pods run as UID 1000, drop all capabilities and use temporary volumes. They have no host mounts, host PID namespace or service account token. The active deadline is 20 minutes. The helper never creates or deletes Kubernetes resources.
+
+## 2. Prepare the binaries and image
+
+From `examples/kubernetes`, build on Linux x86-64 with Go 1.23 or newer. These packages cover a Debian build host. If your workstation uses another platform, copy the two Linux binaries into the checkout's `bin/` directory.
+
+```bash
+sudo apt-get install build-essential clang binutils linux-libc-dev libbpf-dev libfabric-dev pkg-config
+make -C ../.. CLANG=/usr/bin/clang bin/efadump bin/mr-workload
+```
+
+Use an approved Linux amd64 image with Bash, GNU coreutils, grep, EFA userspace drivers, libfabric API 1.14 or newer, `fi_info` and the trace hook. The two-worker test also needs `fi_pingpong`. Build the workload against a glibc version compatible with your image. The helper searches `/opt/amazon/efa` and standard paths.
+
+If you need a runtime image, the optional [Dockerfile](Dockerfile) uses Debian packages and checks the installed providers. Set `IMAGE` to a writable test registry path first. Publish only to a registry approved for the lab.
+
+```bash
+docker build --platform linux/amd64 -t "$IMAGE" - < Dockerfile
+docker push "$IMAGE"
+```
+
+The image supplies the user-space tools. The node supplies the kernel driver. The helper copies the binaries after scheduling and verifies their SHA-256 checksums.
+
+## 3. Select workers and create the lab
+
+Check your context, node capacity and current reservations. Use an isolated namespace where you can create, inspect, exec into and delete test Pods. Choose a namespace where `efadump-a`, `efadump-b` and the `efadump-lab` claim template are free.
+
+```bash
+kubectl config current-context
+kubectl get nodes -L topology.kubernetes.io/zone
+kubectl get nodes -o custom-columns='NODE:.metadata.name,EFA:.status.allocatable.vpc\.amazonaws\.com/efa,HP2MI:.status.allocatable.hugepages-2Mi'
+```
+
+Replace the preview values in your shell. Set `NS` to an existing namespace, `IMAGE` to the image the cluster can pull and `NODE_A` to the exact worker name. Check `kubectl describe node "$NODE_A"` for allocated resources. The example hugepage size is adjustable.
+
+| Setting | When to use it |
+| --- | --- |
+| `unset EFA_CLASS` | The device plugin advertises `vpc.amazonaws.com/efa`. Each container requests and limits one device. |
+| `export EFA_CLASS=efa.networking.k8s.aws` | EKS 1.34 or newer with the EFA DRA driver and this class. Check `kubectl get deviceclass` and `kubectl get resourceslices`. Each Pod gets its own claim. |
+| `export NODE_B=efa-worker-b` | For traffic tests, choose a different worker in the same availability zone before rendering. |
+| `export TOLERATE=nvidia.com/gpu=true` | Only if the test workers have this exact `NoSchedule` taint. Use `key=` for an empty value. |
+
+Check the cluster's EFA security group and Pod network policy. The traffic test needs IPv4 connectivity from B to A on TCP port 47592 for coordination. The data path selects the EFA RDM provider.
+
+```bash
+python3 lab.py render > lab.json
+kubectl create --dry-run=server -f lab.json
+kubectl create -f lab.json
+kubectl -n "$NS" wait --for=condition=Ready pod \
+  -l app.kubernetes.io/name=efadump-lab --timeout=180s
+kubectl -n "$NS" get pods -o wide -l app.kubernetes.io/name=efadump-lab
+```
+
+Stop on any error. Readiness requires `fi_info -p efa -t FI_EP_RDM` to report the EFA provider. Keep the original manifest for cleanup.
+
+## 4. Verify memory registration
+
+```bash
+python3 lab.py stage
+python3 lab.py mr
+```
+
+`stage` runs an untraced workload on each Pod. Expect `9 registrations and 9 closes completed` per Pod. The next command enables `FI_HOOK=trace` on A and checks the provider, PID, sizes and order of the events. The three sizes repeat three times.
+
+```text
+PASS: 9 MR records at 64 KiB, 1 MiB and 4 MiB.
+```
+
+Open the printed `efa-mr-*.pcapng` file in Wireshark and apply `json.value.string == "MR"`. The hook observes registration calls. A single Pod cannot establish cross-node delivery or kernel deregistration.
+
+## 5. Exchange 4 KiB messages
+
+Skip this step with one worker. For two workers, use two terminals in `examples/kubernetes` with the same exported settings and Kubernetes context. Start A first and then B within 120 seconds. Wait for both commands to finish before the next run.
+
+| Run | Terminal A | Terminal B |
+| --- | --- | --- |
+| Baseline | `python3 lab.py server --baseline` | `python3 lab.py client --baseline` |
+| Trace | `python3 lab.py server` | `python3 lab.py client` |
+
+Both peers run `fi_pingpong -p efa -e rdm -I 16 -S 4096 -c`. The client also receives the server Pod IP. Both sides must exit successfully with data verification enabled. Each trace must contain at least 16 SEND and 16 RECV records of 4 KiB. The helper reports the completion queue count separately.
+
+Open `efa-server-*.pcapng` and `efa-client-*.pcapng` in Wireshark. With the [Lua plugin](../../wireshark/efadump.lua) loaded, filter for `efadump.op == "SEND" && efadump.bytes == 4096`. Extra posted receives and short control messages are normal. Keep captures private and avoid saving raw libfabric logs.
+
+For independent evidence, compare [EFA port counters](../../docs/USAGE.md#inspect-port-counters) before and during the run. The port includes other processes. Test NCCL and GPUDirect RDMA separately with your own GPU workload.
+
+## 6. Optional driver test
+
+Use an authorized Linux amd64 worker with containerd, `crictl`, `jq`, kernel BTF and permission to attach eBPF probes. Review the [script](capture-node.sh) and the [capture policy](../../SECURITY.md) first.
+
+1. On the workstation run `python3 lab.py target`. Record worker A and the full container ID.
+2. On worker A use a trusted checkout with `bin/efadump` built. From `examples/kubernetes` set `NS` and `CID` to the test namespace and the printed ID. Run `bash capture-node.sh "$NS" "$CID"`.
+3. Wait for the tracer line beginning with `tracing host pid=`. The waiting shell has not loaded libfabric yet, so an OFI lookup warning is expected.
+4. Run the following on the workstation.
+
+```bash
+python3 lab.py trigger
+kubectl -n "$NS" logs -f efadump-a -c lab
+kubectl -n "$NS" get pod efadump-a
+```
+
+The helper checks the container identity and cgroup before using its host PID. The waiting shell replaces itself with the workload using `exec`, preserving the PID. Confirm the Pod reaches `Succeeded`.
+
+On the worker, inspect `efadump-driver.*/driver.pcapng` and `capture.log`. Look for successful `MR_REG` and `MR_DEREG` events with a matching tag and zero loss counters. Provider caching and internal buffers can change the count. An empty trace is inconclusive.
+
+## Troubleshooting and cleanup
+
+| Symptom | Check |
+| --- | --- |
+| Pod stays Pending | Run `kubectl -n "$NS" describe pod efadump-a`. Check taints, node affinity, free devices, hugepages and claims. |
+| Pod exits before Ready | Read `kubectl -n "$NS" logs efadump-a -c lab`. Check the image, EFA provider and device access. |
+| Stage fails | Check library compatibility, the locked memory limit and whether the user can execute files under `/lab`. |
+| Baseline passes, trace fails | Confirm trace hook support, provider name and log format. |
+| Peer times out | Check worker placement, IPv4 connectivity, server startup and EFA security group rules. |
+| Driver attach fails | Check BTF, probe policy and the `efa_reg_mr` and `efa_dereg_mr` symbols. |
+
+After a successful creation, delete the lab resources using the original manifest. If creation failed partway through, delete only the objects created by that attempt. Local and worker captures remain on disk.
+
+```bash
+kubectl delete -f lab.json --ignore-not-found
+```
+
+[Amazon EKS EFA allocation](https://docs.aws.amazon.com/eks/latest/userguide/device-management-efa.html) | [EFA security groups](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/efa-start.html) | [fi_pingpong](https://ofiwg.github.io/libfabric/main/man/fi_pingpong.1.html)
