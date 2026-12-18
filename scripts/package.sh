@@ -18,8 +18,8 @@ trap 'rm -rf -- "$tmp"' EXIT
 root="$tmp/$name"
 mkdir -p "$root"/{bin,docs/assets,examples,scripts,wireshark} dist
 install -m 0755 bin/efadump "$root/bin/"
-install -m 0644 README.md README.ko.md CONTRIBUTING.md CHANGELOG.md SECURITY.md LICENSE NOTICE.txt "$root/"
-install -m 0644 docs/*.md docs/efadump.1 "$root/docs/"
+install -m 0644 README.md CONTRIBUTING.md CHANGELOG.md SECURITY.md LICENSE NOTICE.txt "$root/"
+install -m 0644 docs/USAGE.md docs/VALIDATION.md docs/RELEASING.md docs/efadump.1 "$root/docs/"
 install -m 0644 docs/assets/efadump.png "$root/docs/assets/"
 install -m 0644 wireshark/efadump.lua "$root/wireshark/"
 install -m 0644 scripts/install-wireshark.sh "$root/scripts/"
