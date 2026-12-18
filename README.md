@@ -8,6 +8,8 @@ Trace memory registrations and libfabric calls for a single process using AWS El
 
 ## Quick start
 
+[Try the examples](https://github.com/changhyuni/efadump/tree/main/examples) or [test EFA on Kubernetes](https://github.com/changhyuni/efadump/tree/main/examples/kubernetes) with one or two workers.
+
 Open [efadump-demo.pcapng](examples/efadump-demo.pcapng) in Wireshark and apply `json.value.string == "WRITE"`. The sample works without an EFA device or a plugin.
 
 To use the CLI, install Go 1.23 or later. On Debian or Ubuntu, run these commands from the repository root.

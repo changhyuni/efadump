@@ -6,7 +6,7 @@ BPF_INCLUDES ?= -I/usr/include/$(MULTIARCH) -I/usr/include
 BPF_FLAGS ?= -target bpfel -g -O2 -Wall -Werror
 FI_CFLAGS ?= $(shell pkg-config --cflags libfabric)
 FI_LIBS ?= $(shell pkg-config --libs libfabric)
-.PHONY: all test smoke clean
+.PHONY: all test smoke test-examples clean
 all: bin/efadump
 
 bpf/trace.o: bpf/trace.bpf.c bpf/metadata.h
@@ -32,7 +32,11 @@ bin/loopback: tests/loopback.c | bin
 bin/mr-workload: tests/mr-workload.c | bin
 	$(CC) -O2 -Wall -Wextra $(FI_CFLAGS) $< $(FI_LIBS) -o $@
 
-smoke: bin/efadump bin/loopback bin/mr-workload
+test-examples:
+	bash -n examples/kubernetes/capture-node.sh
+	python3 -B -m unittest discover -s examples/kubernetes
+
+smoke: bin/efadump bin/loopback bin/mr-workload test-examples
 	bash tests/smoke.sh
 
 clean:
