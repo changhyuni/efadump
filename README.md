@@ -10,14 +10,32 @@
   <a href="README.ko.md">한국어</a> ·
   <a href="examples/efadump-demo.pcapng">Example capture</a> ·
   <a href="docs/USAGE.md">Capture guide</a> ·
-  <a href="CONTRIBUTING.md">Contributing</a>
+  <a href="CONTRIBUTING.md">Contributing</a> ·
+  <a href="docs/RELEASING.md">Releases</a>
 </p>
 
 When a distributed job slows down, which rank is registering memory? How often does a WRITE return `-11`? **efadump** records driver and provider calls for one Linux process. Compare memory registration, operation size and return codes on a single timeline.
 
-**Experimental · v0.3.0 · Linux x86-64**
+**Experimental · v0.4.0 · Linux x86-64**
 
 The export path has been tested with synthetic events and a local libfabric sockets workload. Live EFA attachment still needs validation on hardware. Each row describes a call or a completion queue entry. Raw SRD packets, application contents, virtual addresses and transport keys are outside the capture format.
+
+## Find a retry in a saved capture
+
+From the [built tree](#build-and-try-the-cli) or an extracted Linux archive, try the same filter on a live source or a file. The bundled demo has two WRITE calls and one retryable return.
+
+```bash
+./bin/efadump -i demo -ttt -q 'write'
+./bin/efadump -r examples/efadump-demo.pcapng --count 'write and bytes >= 1MiB and retry'
+./bin/efadump -r examples/efadump-demo.pcapng --mr-summary 'driver and mr'
+```
+
+```text
+DEMO 00:00:00.000000 4242 WRITE 1048576B retry
+DEMO 00:00:00.000021 4242 WRITE 1048576B accepted
+```
+
+See the [tcpdump-style CLI guide](docs/USAGE.md#try-the-tcpdump-style-cli) for source selection, expressions, file rotation, replay and timestamp options. Use `-D` to list event sources.
 
 ## Open the demo in Wireshark
 
@@ -44,6 +62,8 @@ make CLANG=/usr/bin/clang
 ./bin/efadump demo
 ./bin/efadump demo --errors -w retries.pcapng
 ```
+
+Use `make install PREFIX="$HOME/.local"` to install the CLI and manual for one user. The manual also works in place with `man -l docs/efadump.1`.
 
 To stream synthetic events straight into a local Wireshark session, run the following as your desktop user.
 
@@ -82,6 +102,6 @@ Copy [efadump.lua](wireshark/efadump.lua) to your personal Lua plugins folder an
 
 Run `make test` and `go test -race ./...`. With TShark and Lua available, run `make test-wireshark test-extcap` as an ordinary Linux user. For local libfabric workloads, install `libfabric-dev`, `pkg-config` and `python3`, then run `make smoke`.
 
-[Validation notes](docs/VALIDATION.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md) · [BSD-2-Clause](LICENSE) · [Third-party notices](NOTICE.txt)
+[Pull request guide](CONTRIBUTING.md) · [Release checklist](docs/RELEASING.md) · [Validation notes](docs/VALIDATION.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md) · [BSD-2-Clause](LICENSE) · [Third-party notices](NOTICE.txt)
 
 The two BPF sources also offer GPL-2.0-only under their SPDX declarations.

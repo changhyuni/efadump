@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-2-Clause
 package main
 
 import (
@@ -10,75 +11,158 @@ import (
 	"os/signal"
 	"strings"
 	"syscall"
-	"time"
 )
 
-const version = "0.3.0"
-const usage = `efadump v` + version + `  |  EFA call metadata, UTC
-  efadump demo [--json | -w demo.pcapng]
+const version = "0.4.0"
+
+var errLimit = errors.New("capture limit reached")
+
+const sources = "1. driver  EFA kernel memory registrations (host PID required)\n" +
+	"2. ofi     EFA libfabric provider returns (host PID required)\n" +
+	"3. both    driver + ofi (host PID required)\n" +
+	"4. hook    libfabric FI_HOOK=trace log on stdin\n" +
+	"5. demo    synthetic EFA event sequence\n"
+const usage = "efadump v" + version + " | EFA event metadata, UTC\n" + `Usage:
+  efadump -D | -L | --version
+  efadump -i driver|ofi|both --pid HOST_PID [--duration 10s] [options] [filter]
+  efadump -i demo|hook [options] [filter]
+  efadump -r FILE | -V FILELIST [options] [filter]
+  efadump demo | hook | trace | read | convert [options] [filter]
   efadump doctor [--pid HOST_PID] [--lib FILE] [--symbols DEBUG_FILE]
-  efadump trace --pid HOST_PID [--layer driver|ofi|both] [--duration 10s]
-                 [--lib FILE] [--symbols DEBUG_FILE]
-  efadump hook [--provider efa] [--pid LOG_PID] < libfabric-stderr
-  efadump convert -w FILE < events.jsonl
   efadump counters --device DEVICE [--port 1] [--interval 1s] [--samples 10]
-  For demo, trace, hook, convert use -w FILE or -w - to stream pcapng.
-  Event options: --json, --errors, --min-bytes N. JSON and -w are exclusive.
-  Counters support --json. They are port-wide, not PID scoped.
-  Use only on workloads you administer. Trace defaults to driver MR calls.
+
+Select:
+  -B KiB                live ring, power of two from 4 to 262144 (4096 default)
+  --duration TIME       live window, 0 until interrupted or PID exits
+  -c N                  stop after N matching events
+  -F FILE               read one filter, # starts a comment
+  --min-bytes N         legacy size threshold, always keep errors/retries
+  --errors              keep only errors and retryable returns
+  --provider NAME       FI_HOOK input provider, default efa
+  --layer driver|ofi|both  live source with trace or --pid
+  --lib FILE --symbols FILE  mapped DSO and matching debug symbols
+
+Display:
+  --json | --count      JSON Lines or just the match count
+  -q | -v/-vv/-vvv      brief or expanded text
+  -t/-tt/-ttt/-tttt/-ttttt  none, epoch, previous delta, date, first delta
+  --nano | --micro      timestamp display precision
+  -# | --number         number displayed events
+  -A/-x/-X              normalized metadata in ASCII, hex, or both
+  -n/-nn -l -U          numeric output and immediate writes are the default
+  --mr-summary          driver registration/lifetime counters on stderr
+
+Save:
+  -w FILE               new pcapng file, - for stdout
+  --print               also print events while saving to a named file
+  -C SIZE [-W N]        size rotation, decimal MB unless a unit is specified
+  -G SEC [-W N]         rotate by event time, stop after N time slices
+
+Filters (quote the expression after all options):
+  Group with (), then not, and, or. Adjacent terms imply and.
+  pid tid bytes len rc call_ns call   = != < <= > >=  (1MiB, 3us)
+  op source provider status hmem remote tag    = !=
+  write read send recv mr cq retry error driver ofi hook dmabuf incomplete
+
+Examples:
+  efadump -i demo -nn -c 2 'write and bytes >= 1MiB'
+  efadump -r job.pcapng -tttt 'pid 4242 and (retry or error)'
+  efadump -i demo -w - | wireshark -k -i -
+  efadump trace --pid 1234 --layer driver --mr-summary
+
+Only efadump Upper PDU captures are supported. Filters examine event fields.
+No network payload, raw addresses or RDMA keys are captured.
 `
 
 func run(ctx context.Context, args []string, in io.Reader, dst, log io.Writer) error {
-	if len(args) == 0 || args[0] == "help" || args[0] == "--help" || args[0] == "-h" {
-		fmt.Fprint(dst, usage)
-		return nil
+	if len(args) == 0 {
+		_, err := fmt.Fprint(dst, usage)
+		return err
 	}
 	cmd := args[0]
-	if cmd == "--version" {
-		fmt.Fprintln(dst, "efadump", version)
-		return nil
+	switch cmd {
+	case "help", "-h", "--help":
+		_, err := fmt.Fprint(dst, usage)
+		return err
+	case "--version":
+		_, err := fmt.Fprintln(dst, "efadump", version)
+		return err
+	case "-D", "--list-interfaces":
+		_, err := fmt.Fprint(dst, sources)
+		return err
+	case "-L", "--list-data-link-types":
+		_, err := fmt.Fprintln(dst, "252 WIRESHARK_UPPER_PDU (efadump/1 JSON event metadata)")
+		return err
 	}
 	if strings.HasPrefix(cmd, "--extcap-") || cmd == "--capture" || cmd == "--fifo" {
 		return extcap(ctx, args, dst, log)
 	}
-	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
-	fs.SetOutput(log)
-	var t target
-	var duration time.Duration
-	var provider, write string
-	var cfg counterConfig
-	o := &output{dst: dst}
+	if cmd == "doctor" || cmd == "counters" {
+		return inspect(ctx, cmd, args[1:], dst, log)
+	}
+	if strings.HasPrefix(cmd, "-") {
+		cmd = ""
+	} else {
+		args = args[1:]
+	}
 	switch cmd {
-	case "trace", "doctor", "hook", "demo", "counters", "convert":
+	case "", "trace", "hook", "demo", "read", "convert":
 	default:
 		return errors.New("unknown command, see efadump --help")
 	}
-	if cmd != "doctor" {
-		fs.BoolVar(&o.json, "json", false, "write one JSON object per line")
+	o := &output{dst: dst}
+	c := options{mode: cmd}
+	fs := flag.NewFlagSet("efadump", flag.ContinueOnError)
+	fs.SetOutput(log)
+	c.flags(fs, o)
+	if err := fs.Parse(shortOptions(args, fs)); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return err
 	}
-	if cmd == "trace" || cmd == "doctor" {
-		fs.IntVar(&t.pid, "pid", 0, "host process ID")
-		fs.StringVar(&t.lib, "lib", "", "path to the exact mapped libfabric or EFA provider image")
-		fs.StringVar(&t.symbols, "symbols", "", "separate symbols with the same GNU build ID")
+	if err := c.prepare(fs, in, o); err != nil {
+		return err
 	}
-	if cmd == "trace" {
-		fs.StringVar(&t.layer, "layer", "driver", "driver, ofi, or both")
-		fs.DurationVar(&duration, "duration", 10*time.Second, "capture window")
+	defer o.summarize(log)
+	err := withCapture(c.write, o, func() error {
+		var err error
+		switch c.mode {
+		case "demo":
+			err = demo(o)
+		case "hook":
+			err = hook(in, o, c.provider, uint32(c.target.pid))
+		case "read":
+			err = readInputs(c.read, c.list, in, o)
+		case "convert":
+			err = convert(in, o)
+		case "trace":
+			err = live(ctx, c.target, c.duration, o, log)
+		}
+		if err == errLimit {
+			return nil
+		}
+		return err
+	})
+	if err == nil && o.countOnly {
+		_, err = fmt.Fprintln(dst, o.shown)
 	}
-	if cmd == "hook" {
-		fs.IntVar(&t.pid, "pid", 0, "PID in trace log, 0 allows any PID in input")
-		fs.StringVar(&provider, "provider", "efa", "log provider (efa, efa-direct, sockets, tcp, tcp;ofi_rxm, shm)")
-	}
-	if cmd == "counters" {
+	return err
+}
+
+func inspect(ctx context.Context, cmd string, args []string, dst, log io.Writer) error {
+	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
+	fs.SetOutput(log)
+	var t target
+	var cfg counterConfig
+	o := &output{dst: dst}
+	if cmd == "doctor" {
+		targetFlags(fs, &t)
+	} else {
 		cfg.flags(fs)
+		fs.BoolVar(&o.json, "json", false, "print JSON Lines")
 	}
-	if cmd == "trace" || cmd == "hook" || cmd == "demo" || cmd == "convert" {
-		fs.StringVar(&write, "w", "", "write pcapng to a new file, or - for stdout")
-		fs.StringVar(&write, "pcapng", "", "same as -w")
-		fs.BoolVar(&o.errorsOnly, "errors", false, "show only errors and retries")
-		fs.Uint64Var(&o.min, "min-bytes", 0, "minimum known size, always show errors and retries")
-	}
-	if err := fs.Parse(args[1:]); err != nil {
+	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
 		}
@@ -93,44 +177,20 @@ func run(ctx context.Context, args []string, in io.Reader, dst, log io.Writer) e
 	if cmd == "doctor" {
 		return doctor(t, dst)
 	}
-	if cmd == "counters" {
-		return counters(ctx, cfg, o)
-	}
-	if write != "" && o.json {
-		return errors.New("choose either --json or -w")
-	}
-	if cmd == "trace" && t.pid == 0 {
-		return errors.New("trace requires --pid HOST_PID")
-	}
-	if cmd == "convert" && write == "" {
-		return errors.New("convert requires -w FILE or -w -")
-	}
-	defer o.summarize(log)
-	return withCapture(write, o, func() error {
-		switch cmd {
-		case "demo":
-			return demo(o)
-		case "hook":
-			return hook(in, o, provider, uint32(t.pid))
-		case "convert":
-			return convert(in, o)
-		}
-		return live(ctx, t, duration, o, log)
-	})
+	return counters(ctx, cfg, o)
 }
+
 func main() {
-	if len(os.Args) > 1 && (os.Args[1] == "hook" || os.Args[1] == "convert") {
-		// Scanner can wait on a pipe. Keep the default SIGINT behavior.
-		if err := run(context.Background(), os.Args[1:], os.Stdin, os.Stdout, os.Stderr); err != nil {
-			fmt.Fprintln(os.Stderr, "efadump:", err)
-			os.Exit(1)
-		}
-		return
-	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	// Release a blocked stdin reader on a pipe as well as detaching live probes.
+	go func() { <-ctx.Done(); _ = os.Stdin.Close() }()
 	err := run(ctx, os.Args[1:], os.Stdin, os.Stdout, os.Stderr)
+	interrupted := ctx.Err() != nil
 	stop()
 	if err != nil {
+		if interrupted && (errors.Is(err, os.ErrClosed) || errors.Is(err, context.Canceled)) {
+			return
+		}
 		fmt.Fprintln(os.Stderr, "efadump:", err)
 		os.Exit(1)
 	}

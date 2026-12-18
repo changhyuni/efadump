@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.4.0 · 2026-12-18
+
+Experimental Linux x86-64 build. Live EFA attachment still needs a hardware test.
+
+- Select a source with `-D` and `-i`. Limit matches with `-c` and set the live ring size with `-B`.
+- Replay efadump pcapng or classic pcap with `-r` and `-V`. Filter events by operation, status, size, duration, process and memory metadata.
+- Save a subset, print while writing, or rotate files by size or event time. Display relative timestamps and normalized event bytes.
+- Pair successful driver registrations and deregistrations with `--mr-summary`.
+- Test CLI, Wireshark, sockets and the Linux archive on pull requests. Prepare a draft release with checksums from a reviewed commit.
+
+The event schema remains `efadump/1`. Existing commands and captures continue to work. Download the archive and SHA256SUMS together and run `sha256sum -c SHA256SUMS` before extracting.
+
 ## 0.3.0 · 2026-12-17
 
 Initial open-source preview for Linux x86-64.

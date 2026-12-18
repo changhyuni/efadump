@@ -19,6 +19,7 @@ import (
 )
 
 type target struct {
+	bufferKiB           int
 	pid                 int
 	lib, symbols, layer string
 }

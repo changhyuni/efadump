@@ -7,13 +7,26 @@
   <a href="https://github.com/changhyuni/efadump/actions/workflows/ci.yml"><img src="https://github.com/changhyuni/efadump/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
 </p>
 
-[English](README.md) · [변경 이력](CHANGELOG.md)
+[English](README.md) · [명령어와 예제](docs/USAGE.ko.md) · [기여 방법](CONTRIBUTING.md) · [PR과 릴리스 관리](docs/RELEASING.md) · [변경 이력](CHANGELOG.md)
 
 Linux x86-64에서 **한 프로세스가 EFA에 메모리를 등록하고 통신을 요청하는 과정**을 보여 주는 실험용 CLI다. Go와 cilium/ebpf가 C로 작성한 CO-RE 프로브를 로드한다. 프로세스 재시작이 가능한 경우에는 libfabric의 표준 trace hook도 읽을 수 있다.
 
 가장 먼저 확인할 질문은 “이 rank가 WRITE를 다시 시도하는 동안 새 MR을 얼마나 자주 등록했나?”다. 드라이버의 등록, libfabric의 요청, CQ의 완료, 포트 카운터는 각각 따로 관찰한다. **SRD 패킷, 전체 하드웨어 Work Request, 원격 데이터 도착 시각은 이 버전에서 관측할 수 없다.**
 
-**실험 버전 v0.3.0** · 실제 EFA 장비에서의 라이브 추적은 아직 검증 전이다. 로컬 libfabric 통신과 Wireshark 파일 해석은 [검증 기록](docs/VALIDATION.md)에서 확인할 수 있다.
+**실험 버전 v0.4.0** · 실제 EFA 장비에서의 라이브 추적은 아직 검증 전이다. 로컬 libfabric 통신과 Wireshark 파일 해석은 [검증 기록](docs/VALIDATION.md)에서 확인할 수 있다.
+
+## tcpdump처럼 저장하고 다시 읽기
+
+5장의 빌드를 마쳤거나 배포 압축 파일을 풀었다면 아래 명령을 바로 실행한다.
+
+```bash
+./bin/efadump -i demo -w job.pcapng
+./bin/efadump -r job.pcapng -ttt -q 'write'
+./bin/efadump -r job.pcapng --count 'write and bytes >= 1MiB and retry'
+./bin/efadump -r job.pcapng --mr-summary 'driver and mr'
+```
+
+데모에서 1 MiB WRITE 2건 중 재시도 가능한 반환은 1건이다. 메모리 등록과 해제 사이의 간격은 3.698ms다. [한글 사용 가이드](docs/USAGE.ko.md)에 필터 조합과 `-C -G -W` 파일 순환, 여러 파일 재생, MR 통계 읽는 법을 정리했다. 개인 설치는 `make install PREFIX="$HOME/.local"`, 매뉴얼은 `man efadump`로 확인한다.
 
 ## 30초 만에 Wireshark로 보기
 

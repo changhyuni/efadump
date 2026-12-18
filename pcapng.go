@@ -11,7 +11,6 @@ import (
 	"io"
 	"os"
 	"regexp"
-	"slices"
 	"strings"
 	"time"
 )
@@ -138,19 +137,19 @@ func validEvent(e Event) bool {
 	if e.PID == 0 || e.PID > 1<<31-1 || e.TID > 1<<31-1 || e.At.Before(time.Unix(0, 0)) || e.At.After(time.Unix(0, 1<<63-1)) {
 		return false
 	}
-	if !slices.Contains([]string{"driver", "ofi", "hook"}, e.Source) || !validProvider[e.Provider] {
+	if !validSource(e.Source) || !validProvider[e.Provider] {
 		return false
 	}
-	if !slices.Contains(opNames[1:], e.Op) && e.Op != "CQ" && e.Op != "CQ_ERR" {
+	if !validOp(e.Op) {
 		return false
 	}
-	if !slices.Contains([]string{"accepted", "completion", "ok", "retry", "error"}, e.Status) {
+	if !validStatus(e.Status) {
 		return false
 	}
-	if !slices.Contains([]string{"", "R", "W", "RW", "none"}, e.Remote) {
+	if !validRemote(e.Remote) {
 		return false
 	}
-	if e.HMEM != "" && e.HMEM != "unknown" && !slices.Contains(hmem[:], e.HMEM) {
+	if !validHMEM(e.HMEM) {
 		return false
 	}
 	return e.MR == "" || tagPattern.MatchString(e.MR)
@@ -220,6 +219,11 @@ func convert(in io.Reader, o *output) error {
 	return nil
 }
 func withCapture(path string, o *output, produce func() error) (err error) {
+	if r := o.rotate; r != nil {
+		o.capture = r
+		defer func() { err = errors.Join(err, r.close()) }()
+		return produce()
+	}
 	if path == "" {
 		return produce()
 	}
@@ -232,8 +236,9 @@ func withCapture(path string, o *output, produce func() error) (err error) {
 		defer func() { err = errors.Join(err, f.Close()) }()
 		out = f
 	}
-	o.capture = &captureWriter{out}
-	if err = o.capture.header(); err != nil {
+	writer := &captureWriter{out}
+	o.capture = writer
+	if err = writer.header(); err != nil {
 		return err
 	}
 	return produce()

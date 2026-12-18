@@ -48,3 +48,17 @@ test-wireshark: bin/efadump
 .PHONY: test-extcap
 test-extcap: bin/efadump
 	bash tests/extcap.sh
+
+.PHONY: check dist
+check: test smoke test-wireshark test-extcap
+	test -z "$$(gofmt -l *.go)"
+	$(GO) test -race ./...
+
+dist: bin/efadump
+	bash scripts/package.sh
+
+PREFIX ?= /usr/local
+.PHONY: install
+install: bin/efadump
+	install -Dm0755 bin/efadump "$(DESTDIR)$(PREFIX)/bin/efadump"
+	install -Dm0644 docs/efadump.1 "$(DESTDIR)$(PREFIX)/share/man/man1/efadump.1"
