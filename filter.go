@@ -1,0 +1,295 @@
+// SPDX-License-Identifier: BSD-2-Clause
+package main
+
+import (
+	"cmp"
+	"errors"
+	"fmt"
+	"math"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Compile a bounded, metadata-only expression once, before opening any capture.
+type predicate func(Event) bool
+type parser struct{ words []string }
+
+var lexeme = regexp.MustCompile(">=|<=|==|!=|&&|\\|\\||[()=<>!]|[^()=<>!&|\\s]+|[&|]")
+
+func compileFilter(s string) (predicate, error) {
+	if len(s) > 65536 {
+		return nil, errors.New("filter exceeds 64 KiB")
+	}
+	words := lexeme.FindAllString(strings.ToLower(s), 257)
+	if len(words) == 0 {
+		return nil, nil
+	}
+	if len(words) > 256 {
+		return nil, errors.New("filter exceeds 256 tokens")
+	}
+	p := parser{words}
+	f, err := p.or()
+	if err == nil && p.peek() != "" {
+		err = fmt.Errorf("unexpected filter token %q", p.peek())
+	}
+	return f, err
+}
+func (p *parser) peek() string {
+	if len(p.words) == 0 {
+		return ""
+	}
+	return p.words[0]
+}
+func (p *parser) take() string {
+	v := p.peek()
+	if v != "" {
+		p.words = p.words[1:]
+	}
+	return v
+}
+func (p *parser) or() (predicate, error) {
+	left, err := p.and()
+	for err == nil && (p.peek() == "or" || p.peek() == "||") {
+		p.take()
+		var right predicate
+		right, err = p.and()
+		a := left
+		left = func(e Event) bool { return a(e) || right(e) }
+	}
+	return left, err
+}
+func (p *parser) and() (predicate, error) {
+	left, err := p.unary()
+	for err == nil {
+		switch p.peek() {
+		case "", ")", "or", "||":
+			return left, nil
+		case "and", "&&":
+			p.take()
+		}
+		right, x := p.unary()
+		if x != nil {
+			return nil, x
+		}
+		a := left
+		left = func(e Event) bool { return a(e) && right(e) }
+	}
+	return left, err
+}
+func (p *parser) unary() (predicate, error) {
+	key := p.take()
+	switch key {
+	case "":
+		return nil, errors.New("missing filter operand")
+	case "!", "not":
+		f, err := p.unary()
+		if err != nil {
+			return nil, err
+		}
+		return func(e Event) bool { return !f(e) }, nil
+	case "(":
+		f, err := p.or()
+		if err != nil {
+			return nil, err
+		}
+		if p.take() != ")" {
+			return nil, errors.New("unclosed filter group")
+		}
+		return f, nil
+	case "dmabuf":
+		return func(e Event) bool { return e.DMABuf }, nil
+	case "incomplete":
+		return func(e Event) bool { return e.Incomplete }, nil
+	case "synthetic":
+		return func(e Event) bool { return e.Synthetic }, nil
+	case "mr":
+		if !isComparison(p.peek()) && !tagPattern.MatchString(p.peek()) {
+			return func(e Event) bool { return strings.HasPrefix(e.Op, "MR") }, nil
+		}
+		key = "tag"
+	case "retry", "error", "ok", "accepted", "completion":
+		return func(e Event) bool { return e.Status == key }, nil
+	case "driver", "ofi", "hook":
+		return func(e Event) bool { return e.Source == key }, nil
+	}
+	if validOp(strings.ToUpper(key)) {
+		v := strings.ToUpper(key)
+		return func(e Event) bool { return e.Op == v }, nil
+	}
+	op := "="
+	if isComparison(p.peek()) {
+		op = p.take()
+	}
+	if key == "greater" || key == "less" {
+		if op != "=" {
+			return nil, errors.New("use greater N or less N")
+		}
+		if key == "greater" {
+			op = ">="
+		} else {
+			op = "<="
+		}
+		key = "bytes"
+	}
+	v := p.take()
+	switch key {
+	case "pid", "tid", "len", "bytes", "size", "rc", "call_ns", "call":
+		return numeric(key, op, v)
+	case "op", "provider", "source", "status", "hmem", "remote", "tag":
+		return textField(key, op, v)
+	}
+	return nil, fmt.Errorf("unknown event filter %q", key)
+}
+func validOp(s string) bool { return slices.Contains(opNames[1:], s) || s == "CQ" || s == "CQ_ERR" }
+func isComparison(op string) bool {
+	switch op {
+	case "=", "==", "!=", ">", ">=", "<", "<=":
+		return true
+	}
+	return false
+}
+func compare(n int, op string) bool {
+	switch op {
+	case "=", "==":
+		return n == 0
+	case "!=":
+		return n != 0
+	case ">":
+		return n > 0
+	case ">=":
+		return n >= 0
+	case "<":
+		return n < 0
+	case "<=":
+		return n <= 0
+	}
+	return false
+}
+
+// Numeric fields remain integers. Missing values never satisfy a comparison.
+func numeric(key, op, v string) (predicate, error) {
+	bad := fmt.Errorf("invalid %s value %q", key, v)
+	if key == "rc" {
+		n, err := strconv.ParseInt(v, 10, 32)
+		if err != nil {
+			return nil, bad
+		}
+		return func(e Event) bool { return e.RC != nil && compare(cmp.Compare(*e.RC, int32(n)), op) }, nil
+	}
+	var n uint64
+	var err error
+	switch key {
+	case "bytes", "len", "size":
+		n, err = quantity(v, 1)
+	case "pid", "tid":
+		n, err = strconv.ParseUint(v, 10, 31)
+	case "call", "call_ns":
+		n, err = strconv.ParseUint(v, 10, 64)
+		if err != nil {
+			var t time.Duration
+			t, err = time.ParseDuration(v)
+			if t < 0 {
+				return nil, bad
+			}
+			n = uint64(t)
+		}
+	}
+	if err != nil {
+		return nil, bad
+	}
+	return func(e Event) bool {
+		switch key {
+		case "pid":
+			return compare(cmp.Compare(uint64(e.PID), n), op)
+		case "tid":
+			return e.TID != 0 && compare(cmp.Compare(uint64(e.TID), n), op)
+		case "bytes", "len", "size":
+			return e.Bytes != nil && compare(cmp.Compare(*e.Bytes, n), op)
+		default:
+			return e.CallNS != nil && compare(cmp.Compare(*e.CallNS, n), op)
+		}
+	}, nil
+}
+func quantity(v string, unit uint64) (uint64, error) {
+	i := 0
+	for i < len(v) && v[i] >= '0' && v[i] <= '9' {
+		i++
+	}
+	num, err := strconv.ParseUint(v[:i], 10, 64)
+	if err != nil {
+		return 0, err
+	}
+	switch strings.ToLower(v[i:]) {
+	case "":
+	case "b":
+		unit = 1
+	case "k", "kb":
+		unit = 1000
+	case "m", "mb":
+		unit = 1000000
+	case "g", "gb":
+		unit = 1000000000
+	case "kib":
+		unit = 1 << 10
+	case "mib":
+		unit = 1 << 20
+	case "gib":
+		unit = 1 << 30
+	default:
+		return 0, errors.New("unknown size unit")
+	}
+	if num > math.MaxUint64/unit {
+		return 0, errors.New("size overflow")
+	}
+	return num * unit, nil
+}
+func textField(key, op, v string) (predicate, error) {
+	if op != "=" && op != "==" && op != "!=" {
+		return nil, fmt.Errorf("use = or != for %s", key)
+	}
+	var get func(Event) string
+	var ok bool
+	switch key {
+	case "op":
+		v = strings.ToUpper(v)
+		ok = validOp(v)
+		get = func(e Event) string { return e.Op }
+	case "status":
+		ok = validStatus(v)
+		get = func(e Event) string { return e.Status }
+	case "provider":
+		ok = validProvider[v]
+		get = func(e Event) string { return e.Provider }
+	case "source":
+		ok = validSource(v)
+		get = func(e Event) string { return e.Source }
+	case "remote":
+		if v != "none" {
+			v = strings.ToUpper(v)
+		}
+		ok = validRemote(v)
+		get = func(e Event) string { return e.Remote }
+	case "tag":
+		ok = tagPattern.MatchString(v)
+		get = func(e Event) string { return e.MR }
+	case "hmem":
+		if v != "unknown" {
+			v = strings.ToUpper(v)
+		}
+		ok = validHMEM(v)
+		get = func(e Event) string { return e.HMEM }
+	}
+	if !ok || v == "" {
+		return nil, fmt.Errorf("invalid %s value %q", key, v)
+	}
+	return func(e Event) bool { value := get(e); return value != "" && (value == v) != (op == "!=") }, nil
+}
+func validSource(s string) bool { return s == "driver" || s == "ofi" || s == "hook" }
+func validStatus(s string) bool {
+	return slices.Contains([]string{"ok", "retry", "accepted", "completion", "error"}, s)
+}
+func validRemote(s string) bool { return s == "" || s == "R" || s == "W" || s == "RW" || s == "none" }
+func validHMEM(s string) bool   { return s == "" || s == "unknown" || slices.Contains(hmem[:], s) }

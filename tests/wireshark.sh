@@ -34,3 +34,14 @@ check 1 'efadump.op == "WRITE" && efadump.bytes == 48' "${lua[@]}"
 check 9 'efadump.provider == "sockets"' "${lua[@]}"
 check 0 '_ws.malformed || _ws.lua.error' "${lua[@]}"
 echo 'TShark filters passed for both captures'
+# Round trips through native tools. The CLI re-reads the typed event body.
+capture="$tmp/filtered.pcapng"
+tshark -n -r "$tmp/capture.pcapng" -Y 'json.value.string == "WRITE"' -w "$capture"
+test "$(./bin/efadump -r "$capture" --count write)" = 2
+editcap -F pcap "$capture" "$tmp/legacy.pcap"
+test "$(./bin/efadump -r "$tmp/legacy.pcap" --count 'write retry')" = 1
+./bin/efadump -r "$tmp/legacy.pcap" -w - 'retry' |
+    tshark -n "${lua[@]}" -r - -T fields -e efadump.rc > "$tmp/retry"
+grep -Fx -- '-11' "$tmp/retry"
+test "$(./bin/efadump -r examples/sockets-loopback.pcapng --count 'hook cq')" = 4
+echo 'Replay, classic pcap and pipeline passed'

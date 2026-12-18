@@ -120,14 +120,23 @@ func (w wire) event(boot time.Time, target uint32) (Event, error) {
 }
 
 type output struct {
-	capture                               *captureWriter
-	dst                                   io.Writer
-	json, errorsOnly                      bool
-	min                                   uint64
-	seen, shown, retries, failed, partial uint64
+	capture                                               interface{ event(Event) error }
+	rotate                                                *rotation
+	regions                                               *mrStats
+	dst                                                   io.Writer
+	filter                                                predicate
+	json, errorsOnly, countOnly, tee, number, quiet, nano bool
+	dump                                                  string
+	verbose, ts                                           int
+	first, previous                                       time.Time
+	min, limit, seen, shown, retries, failed, partial     uint64
 }
 
 func (o *output) emit(e Event) error {
+
+	if o.regions != nil {
+		o.regions.observe(e)
+	}
 	o.seen++
 	failed := e.Status == "error" || e.Status == "retry"
 	if e.Status == "error" {
@@ -142,13 +151,31 @@ func (o *output) emit(e Event) error {
 	if !failed && (o.errorsOnly || (o.min > 0 && (e.Bytes == nil || *e.Bytes < o.min))) {
 		return nil
 	}
-	o.shown++
+	if o.filter != nil && !o.filter(e) {
+		return nil
+	}
 	if o.capture != nil {
-		return o.capture.event(e)
+		if err := o.capture.event(e); err != nil {
+			return err
+		}
 	}
-	if o.json {
-		return json.NewEncoder(o.dst).Encode(e)
+	o.shown++
+	if !o.countOnly && (o.capture == nil || o.tee) {
+		if o.json {
+			if err := json.NewEncoder(o.dst).Encode(e); err != nil {
+				return err
+			}
+		} else if err := o.printEvent(e); err != nil {
+			return err
+		}
 	}
+	if o.limit > 0 && o.shown >= o.limit {
+		return errLimit
+	}
+	return nil
+}
+
+func (o *output) printEvent(e Event) error {
 	b := "?"
 	if e.Bytes != nil {
 		b = fmt.Sprint(*e.Bytes)
@@ -157,45 +184,76 @@ func (o *output) emit(e Event) error {
 	if e.TID != 0 {
 		pid += fmt.Sprintf("/%d", e.TID)
 	}
-	ts := e.At.UTC().Format("15:04:05.000000Z")
-	if e.Source == "hook" {
-		ts = e.At.UTC().Format("15:04:05Z")
+	ts := o.timestamp(e)
+	row := fmt.Sprintf("%-6s %-10s %-11s %-10s %9s B  %s", e.Source, e.Provider, pid, e.Op, b, e.Status)
+	if o.quiet {
+		row = fmt.Sprintf("%d %s %sB %s", e.PID, e.Op, b, e.Status)
 	}
-	row := fmt.Sprintf("%s %-6s %-10s %-11s %-10s %9s B  %s", ts, e.Source, e.Provider, pid, e.Op, b, e.Status)
+	if ts != "" {
+		row = ts + " " + row
+	}
 	if e.Synthetic {
 		row = "DEMO " + row
 	}
-	if e.RC != nil && *e.RC != 0 {
-		row += fmt.Sprintf(" rc=%d", *e.RC)
+	if o.number {
+		row = fmt.Sprintf("%6d  %s", o.shown, row)
 	}
-	if e.CallNS != nil {
-		row += fmt.Sprintf(" call=%.2fus", float64(*e.CallNS)/1e3)
+	if !o.quiet {
+		if e.RC != nil && *e.RC != 0 {
+			row += fmt.Sprintf(" rc=%d", *e.RC)
+		}
+		if e.CallNS != nil {
+			row += fmt.Sprintf(" call=%.2fus", float64(*e.CallNS)/1e3)
+		}
+		if e.Remote != "" {
+			row += " remote=" + e.Remote
+		}
+		if e.HMEM != "" {
+			row += " hmem=" + e.HMEM
+		}
+		if e.DMABuf {
+			row += " dmabuf"
+		}
+		if e.MR != "" {
+			row += " mr=" + e.MR
+		}
+		if e.CQErr != 0 {
+			row += fmt.Sprintf(" cq_err=%d", e.CQErr)
+		}
+		if e.ProvErr != 0 {
+			row += fmt.Sprintf(" prov_errno=%d", e.ProvErr)
+		}
+		if e.Incomplete {
+			row += " incomplete"
+		}
+		if o.verbose >= 1 {
+			row += fmt.Sprintf(" time_ns=%d", e.At.UnixNano())
+			if e.RC != nil && *e.RC == 0 {
+				row += " rc=0"
+			}
+		}
+		if o.verbose >= 2 {
+			row += fmt.Sprintf(" synthetic=%t incomplete=%t dmabuf=%t", e.Synthetic, e.Incomplete, e.DMABuf)
+			if e.CallNS != nil {
+				row += fmt.Sprintf(" call_ns=%d", *e.CallNS)
+			}
+		}
+		if o.verbose >= 3 {
+			row += " schema=" + captureFormat
+		}
 	}
-	if e.Remote != "" {
-		row += " remote=" + e.Remote
+	if _, err := fmt.Fprintln(o.dst, row); err != nil {
+		return err
 	}
-	if e.HMEM != "" {
-		row += " hmem=" + e.HMEM
+	if o.dump != "" {
+		return o.dumpEvent(e)
 	}
-	if e.DMABuf {
-		row += " dmabuf"
-	}
-	if e.MR != "" {
-		row += " mr=" + e.MR
-	}
-	if e.CQErr != 0 {
-		row += fmt.Sprintf(" cq_err=%d", e.CQErr)
-	}
-	if e.ProvErr != 0 {
-		row += fmt.Sprintf(" prov_errno=%d", e.ProvErr)
-	}
-	if e.Incomplete {
-		row += " incomplete"
-	}
-	_, err := fmt.Fprintln(o.dst, row)
-	return err
+	return nil
 }
 func (o *output) summarize(dst io.Writer) {
+	if o.regions != nil {
+		o.regions.report(dst)
+	}
 	fmt.Fprintf(dst, "events=%d shown=%d retry=%d errors=%d incomplete=%d\n", o.seen, o.shown, o.retries, o.failed, o.partial)
 }
 func demo(o *output) error {

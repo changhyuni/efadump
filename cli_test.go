@@ -1,0 +1,211 @@
+// SPDX-License-Identifier: BSD-2-Clause
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+func cli(t *testing.T, in []byte, args ...string) (string, string) {
+	t.Helper()
+	var out, log bytes.Buffer
+	if err := run(context.Background(), args, bytes.NewReader(in), &out, &log); err != nil {
+		t.Fatalf("%s: %v\n%s", args, err, log.String())
+	}
+	return out.String(), log.String()
+}
+
+func TestEventPredicates(t *testing.T) {
+	for expr, want := range map[string]int{
+		"write": 2, "mr": 3, "op MR": 1, "mr m18e70": 2, "tag=m18e70": 2,
+		"driver and remote RW": 2, "provider efa and source=ofi": 4,
+		"pid 4242 tid==4245 not driver": 4, "WRITE && (retry || rc=0)": 2,
+		"retry or accepted and send": 2, "(retry or accepted) and send": 1,
+		"call >= 3us and call_ns < 10us": 1, "write bytes>=1MiB rc=-11": 1,
+		"greater 1M": 5, "less 128": 1, "len=8MiB": 3, "size>1000KB": 5,
+		"synthetic && !dmabuf": 3, "hmem != system": 1, "status!=accepted": 4,
+		"cq or cq_err or incomplete": 0, "not (read or write)": 4,
+	} {
+		out, _ := cli(t, nil, "-i5", "--count", expr)
+		if out != strconv.Itoa(want)+"\n" {
+			t.Errorf("%s got %q", expr, out)
+		}
+	}
+	for _, expr := range []string{"pid", "rc >= 2147483648", "len 5mbps", "tag nope", "status broken", "pid -1", "len=18446744073709551615GiB", "remote > RW", "host 127.0.0.1", "provider fake", "!", "()", "write (send", "send or", "send && && retry", "send )", "op == foo", "call -1ns", strings.Repeat("send ", 257)} {
+		if _, err := compileFilter(expr); err == nil {
+			t.Errorf("accepted %q", expr)
+		}
+	}
+	for _, field := range []string{"tid", "rc", "bytes", "call"} {
+		f, err := compileFilter(field + " != 123")
+		if err != nil || f(Event{}) {
+			t.Errorf("missing %s", field)
+		}
+	}
+}
+
+func TestCLISelection(t *testing.T) {
+	data := demoBytes(t)
+	out, log := cli(t, data, "-r", "-", "-nnlc1", "--count", "write", "and", "retry")
+	if out != "1\n" || !strings.Contains(log, "events=3 shown=1 retry=1") {
+		t.Fatal(out, log)
+	}
+	out, log = cli(t, data, "-r-", "-ttttt", "--nano", "-#", "-q", "--mr-summary", "write")
+	if !strings.Contains(out, "1  DEMO 00:00:00.000000000") || !strings.Contains(out, "2  DEMO 00:00:00.000021000") || !strings.Contains(log, "mr_paired=1 mr_unpaired=0") || !strings.Contains(log, "mr_max_ns=3698000") {
+		t.Fatal(out, log)
+	}
+	out, _ = cli(t, []byte("write # comment\n and retry\n"), "demo", "-F-", "-tt", "-vvv")
+	if !strings.Contains(out, "1767268800.000304") || !strings.Contains(out, "schema=efadump/1") {
+		t.Fatal(out)
+	}
+	out, _ = cli(t, nil, "demo", "-t", "-q", "--min-bytes", "999999999")
+	if out != "DEMO 4242 WRITE 1048576B retry\n" {
+		t.Fatal(out)
+	}
+	for flag, expected := range map[string]string{"-ttt": "00:00:00.000183", "-tttt": "2026-01-01 12:00:00.000304Z", "-x": "00000000  7b 22", "-A": "\"time\":", "-X": "7b 22 74 69", "-D": "1. driver", "-L": "252 WIRESHARK_UPPER_PDU"} {
+		args := []string{"demo", flag}
+		if flag == "-D" || flag == "-L" {
+			args = args[1:]
+		}
+		out, _ := cli(t, nil, args...)
+		if !strings.Contains(out, expected) {
+			t.Errorf("%s output lacks %s", flag, expected)
+		}
+	}
+	out, _ = cli(t, nil, "-i", "demo", "--json", "--errors")
+	if !json.Valid([]byte(out)) {
+		t.Fatal(out)
+	}
+}
+
+func TestCLIConflicts(t *testing.T) {
+	for _, line := range []string{"trace", "--pid 1 -B 3", "-i any --pid 1 -B 524288", "-i demo -B 16", "-i hook -r -", "-i driver --layer both", "-r - -V list", "-r - -F -", "-i invalid", "demo -c0", "demo -c -1", "demo --pid 1", "demo -C0", "demo -tttttt", "demo -qv", "demo -A -X", "demo -vvvv", "demo --count --json", "demo --print", "demo -w - --print", "demo -w - -C 1", "demo -w name -W 1", "demo -w name -C 1 -G 2", "demo -w name -G 0", "demo -w name -G 1 -W 0", "demo -w name -C 1 -W 129", "demo -w bad%z -G 1", "demo --nano --micro", "convert", "read"} {
+		if err := run(context.Background(), strings.Fields(line), strings.NewReader(""), io.Discard, io.Discard); err == nil {
+			t.Errorf("accepted %q", line)
+		}
+	}
+}
+
+func TestSaveAndReplay(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "file with spaces.pcapng")
+	filter := filepath.Join(dir, "select")
+	if err := os.WriteFile(filter, []byte("write or send\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	out, log := cli(t, nil, "demo", "-Uw", path, "--print", "-F", filter, "--json")
+	if strings.Count(out, "\n") != 3 || !strings.Contains(log, "shown=3") {
+		t.Fatal(out, log)
+	}
+	raw, _ := cli(t, nil, "read", "--json", path)
+	if raw != out {
+		t.Fatal("JSON did not round-trip")
+	}
+	list := []byte("# files\n" + path + "\n\n" + path + "\n")
+	out, _ = cli(t, list, "-V", "-", "--count", "write")
+	if out != "4\n" {
+		t.Fatal(out)
+	}
+	subset, _ := cli(t, nil, "-r", path, "-w", "-", "retry")
+	count, _ := cli(t, []byte(subset), "-r", "-", "--count")
+	if count != "1\n" {
+		t.Fatal(count)
+	}
+}
+
+func TestSizeRing(t *testing.T) {
+	base := filepath.Join(t.TempDir(), "capture")
+	cli(t, nil, "demo", "-C1B", "-W2", "-w", base)
+	for i, op := range []string{"SEND", "MR_DEREG"} {
+		out, _ := cli(t, nil, "-r", base+strconv.Itoa(i), "-tq")
+		if !strings.Contains(out, op) || strings.Count(out, "\n") != 1 {
+			t.Fatal(out)
+		}
+	}
+	if err := run(context.Background(), []string{"demo", "-C1B", "-W2", "-w", base}, nil, io.Discard, io.Discard); err == nil {
+		t.Fatal("reused prior file")
+	}
+	cli(t, nil, "demo", "-C1B", "-w", base+".unbounded")
+	out, _ := cli(t, nil, "-r", base+".unbounded5", "--count", "mr_dereg")
+	if out != "1\n" {
+		t.Fatal(out)
+	}
+}
+
+func TestReplacedRingPath(t *testing.T) {
+	base := filepath.Join(t.TempDir(), "ring")
+	r := &rotation{base: base, size: 1, limit: 1}
+	defer r.close()
+	if err := r.next(time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(base+"0", base+".old"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(base+"0", []byte("retain"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.next(time.Now()); err == nil {
+		t.Fatal("accepted replacement")
+	}
+	b, err := os.ReadFile(base + "0")
+	if err != nil || string(b) != "retain" {
+		t.Fatal("truncated unrelated file")
+	}
+}
+
+func TestEventClockRotation(t *testing.T) {
+	dir := t.TempDir()
+	var stream bytes.Buffer
+	for _, delta := range []int64{0, 1, 2, 10} {
+		e := Event{At: time.Unix(1767268800+delta, 0), PID: 1, Source: "ofi", Provider: "efa", Op: "WRITE", Status: "accepted"}
+		if err := json.NewEncoder(&stream).Encode(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, log := cli(t, stream.Bytes(), "convert", "-w", filepath.Join(dir, "%Y%m%d-%H%M%S.pcapng"), "-G2", "-W2")
+	for name, count := range map[string]string{"20260101-120000.pcapng": "2\n", "20260101-120002.pcapng": "1\n"} {
+		got, _ := cli(t, nil, "-r", filepath.Join(dir, name), "--count")
+		if got != count {
+			t.Fatal(name, got)
+		}
+	}
+	files, _ := os.ReadDir(dir)
+	if len(files) != 2 || !strings.Contains(log, "shown=3") {
+		t.Fatal(files, log)
+	}
+}
+
+func TestMRBoundaries(t *testing.T) {
+	o := &output{regions: &mrStats{}}
+	s := o.regions
+	e := Event{At: time.Unix(0, 0), PID: 1, Source: "driver", MR: "ma", Op: "MR_REG", Status: "ok"}
+	s.observe(e)
+	o.endSection()
+	e.Op = "MR_DEREG"
+	s.observe(e)
+	e.Op = "MR_REG"
+	s.observe(e)
+	s.observe(e)
+	e.Op = "MR_DEREG"
+	s.observe(e)
+	e.Op = "MR_REG"
+	e.MR = ""
+	s.observe(e)
+	e.MR = "mb"
+	s.observe(e)
+	e.PID = 2
+	e.Op = "MR_DEREG"
+	s.observe(e)
+	if s.unmatched != 2 || s.closed != 0 || s.ambiguous == 0 || s.unpaired != 1 || s.untagged != 1 || len(s.active) != 1 {
+		t.Fatalf("%+v", s)
+	}
+}

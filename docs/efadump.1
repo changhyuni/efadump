@@ -1,0 +1,150 @@
+.TH EFADUMP 1 "December 18, 2026" "efadump" "User Commands"
+.SH NAME
+efadump \- trace AWS EFA call metadata or read saved event captures
+.SH SYNOPSIS
+.B efadump
+.RB [ \-D " | " \-L " | " \-\-version ]
+.br
+.B efadump
+.B \-i
+.I source
+.RI [ options ]
+.RI [ expression ]
+.br
+.B efadump
+.RB ( \-r
+.I capture
+.RB | \-V
+.IR list )
+.RI [ options ]
+.RI [ expression ]
+.br
+.B efadump doctor
+.RB [ \-\-pid
+.IR pid ]
+.br
+.B efadump convert \-w
+.I file
+.RI [ expression ]
+.SH DESCRIPTION
+One row represents an observed event such as a driver registration, provider
+return or libfabric trace hook record. A successful submission does not
+establish remote completion. The capture contains no raw SRD packets,
+addresses, RDMA keys or application data. Use only on authorized jobs.
+.SH SOURCES
+.TP
+.B \-D
+List event sources. Select one by name or number with
+.BR \-i .
+.TP
+.B \-L
+Show the Wireshark Upper PDU link type.
+.TP
+.BR "\-i driver" ", " "\-i ofi" ", " "\-i both"
+Trace supported driver, libfabric provider or both sets of functions on
+Linux x86-64. Requires
+.B \-\-pid
+and a host PID. The default layer is driver. Use
+.B \-\-lib
+and
+.B \-\-symbols
+for an exact mapped provider library and matching debug file.
+.TP
+.B \-\-duration TIME
+Stop after the specified live window. Default 10s. Use 0 for a run
+until the target exits, the match limit is reached or the user interrupts.
+.TP
+.B \-B KiB
+Live ring size, a power of two from 4 to 262144. Default 4096.
+.TP
+.B \-i hook
+Read FI_HOOK trace lines on stdin. Narrow with
+.B \-\-provider
+(default efa) and optionally
+.BR \-\-pid .
+.TP
+.B \-i demo
+Generate six synthetic events.
+.TP
+.BR "\-r FILE" ", " "\-V LIST"
+Read efadump/1 pcapng or classic pcap, or a list of paths (one per line).
+Use \- for stdin. Events are read in file order using embedded timestamps.
+.SH FILTERS
+Place options before the quoted expression. Parentheses, not, and, or
+are evaluated in that order. Adjacent terms imply and. Matching is case
+insensitive. A missing value fails even an inequality comparison.
+.PP
+Use pid, tid, bytes, rc and call with =, !=, <, <=, > or >=.
+Sizes accept B, KB, MB, GB, KiB, MiB and GiB. Bare durations are nanoseconds.
+Use op, status, provider, source, tag, remote or hmem with equality or
+inequality. Short terms include write, read, send, recv, cq, mr, retry,
+error, accepted, driver, ofi, hook, dmabuf, synthetic and incomplete.
+.TP
+.B \-F FILE
+Read the expression from a file. A # introduces a line comment.
+.TP
+.B \-c N
+Stop after N matching events.
+.TP
+.B \-\-errors
+Keep errors and retryable returns.
+.TP
+.B \-\-min\-bytes N
+Apply a legacy minimum size. Errors and retries bypass this threshold.
+.SH OUTPUT
+.TP
+.B \-w FILE
+Write new pcapng or use \- for stdout. Existing paths are refused.
+Use
+.B \-\-print
+to display matches while saving to a named file.
+.TP
+.B \-C SIZE
+Rotate before exceeding the size. Bare values mean decimal MB.
+Records stay intact. With
+.B \-W N
+reuse N numbered files created by this run.
+.TP
+.B \-G SECONDS
+Rotate by elapsed event time, starting at the first match. UTC substitutions
+include %Y, %m, %d, %H, %M, %S, %s and %%. With
+.B \-W N
+stop before opening file N+1. Choose one rotation mode.
+.TP
+.BR \-q ", " \-v ", " \-vv ", " \-vvv
+Print brief or increasingly detailed text.
+.TP
+.BR \-t ", " \-tt ", " \-ttt ", " \-tttt ", " \-ttttt
+Hide timestamps, print Unix time, previous delta, date and time, or
+delta from the first displayed event. The default is UTC time of day.
+.TP
+.BR \-\-nano ", " \-\-micro
+Control display precision. These options cannot restore missing precision.
+.TP
+.B \-\-number
+Number the displayed events.
+.TP
+.BR \-A ", " \-x ", " \-X
+Dump normalized event metadata as ASCII, hex or both.
+.TP
+.BR \-\-json ", " \-\-count
+Print JSON Lines or the match count alone.
+.TP
+.B \-\-mr\-summary
+Summarize successful driver registrations on stderr before display filters.
+Pairing resets per input and pcapng section. An unmatched registration
+may extend beyond the observation window.
+.SH EXAMPLES
+.nf
+efadump \-i demo \-c 2 'write and bytes >= 1MiB'
+efadump \-r job.pcapng \-ttt 'retry or error'
+efadump \-i driver \-\-pid 4242 \-\-mr\-summary
+efadump \-i demo \-w \- | wireshark \-k \-i \-
+.fi
+.SH EXIT STATUS
+Zero means a successful run, including zero filter matches or a reached
+limit. A nonzero exit indicates an error. Partial output can remain.
+.SH SEE ALSO
+.BR tcpdump (1),
+.BR tshark (1),
+.BR wireshark (1)

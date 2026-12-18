@@ -36,12 +36,12 @@ func parseLine(s, provider string, pid uint32) (Event, bool) {
 	if !ok {
 		return Event{}, false
 	}
-	p, err := strconv.ParseUint(m[1], 10, 32)
+	p, err := strconv.ParseUint(m[1], 10, 31)
 	if err != nil || p == 0 || (pid > 0 && pid != uint32(p)) {
 		return Event{}, false
 	}
 	sec, err := strconv.ParseInt(m[2], 10, 64)
-	if err != nil || sec > 253402300799 {
+	if err != nil || sec > 9223372036 {
 		return Event{}, false
 	}
 	e := Event{At: time.Unix(sec, 0).UTC(), Source: "hook", Provider: m[3], PID: uint32(p), Op: op, Status: "accepted"}

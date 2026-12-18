@@ -1,19 +1,43 @@
-# Contributing to efadump
+# Contributing
 
-Start with the demo, the sockets workload, or a short synthetic fixture. A contributor can change the exporter, parser or Wireshark dissector without AWS credentials or hardware.
+Use the demo or an isolated libfabric sockets workload for most changes. Both work without an AWS account.
 
-## Check a change
+## Open a pull request
 
-1. Build on Linux x86-64 with the tools in [README.md](README.md). Run `make clean && make` before invoking Go directly. The BPF object is generated locally.
-2. Format Go sources with `gofmt`. Run `make test` and `go test -race ./...`. For hook or ABI changes, run `make smoke` with libfabric 2.1 and the sockets provider.
-3. For a capture change, run `make example`. This updates the checked-in demo. Run `make test-wireshark test-extcap` as an ordinary user or the WebAssembly checks in [docs/VALIDATION.md](docs/VALIDATION.md).
-4. In a pull request, describe the observed layer and include an expected result, tests run, and any hardware or OS gaps. If you can use EFA hardware, report only aggregate counts and versions from an approved test job.
+1. Check [issues](https://github.com/changhyuni/efadump/issues) and [pull requests](https://github.com/changhyuni/efadump/pulls) for related work. For a new probe, describe the data source and privacy implications.
+2. Branch from `main`. Keep the change focused and add a regression test where possible.
+3. Write all documentation in English. Use plain headings, concise instructions and reproducible examples. Omit emoji and decorative symbols.
+4. Open a PR against `main`. Include the expected result, the tests you ran and any hardware limitations. Use synthetic values in examples. Keep production captures and raw logs private.
 
-## Review criteria
+## Test locally
 
-- Trace only the selected process. Keep the event allowlist narrow. Omit transport keys, raw virtual addresses, memory contents and arbitrary log fragments.
-- Preserve the distinction between a function return, a CQ entry and a port counter. Cover unsupported symbols and incomplete metadata.
-- Keep JSON field changes synchronized with the Go writer, Lua fields and tests. Bump the schema for incompatible changes.
-- The only real capture in the repository is from the isolated sockets test. Never commit production data.
+Follow the [build instructions](docs/USAGE.md#installation). Run the relevant checks as an ordinary Linux user.
 
-Contributions use the project license, with the existing SPDX alternatives preserved in the BPF sources.
+```bash
+make clean && make
+make test
+go test -race ./...
+make smoke
+make test-wireshark test-extcap
+make dist
+```
+
+`make check` runs the test suites, formatting check and race detector together. `make dist` builds the release archive and tests the extracted CLI. For version or capture format changes, run `make example` before testing. Inspect the resulting capture with `./bin/efadump -r examples/efadump-demo.pcapng`.
+
+## Review
+
+| Area | Check |
+| --- | --- |
+| Probes | Verify PID scope, symbol coverage, missing metadata and loss counters. |
+| Privacy | Check every output for raw addresses, transport keys and application data. |
+| Files | Test malformed records, rotation and protection of existing files. |
+| Compatibility | Check existing commands, fixtures, JSON fields and the Wireshark plugin. Document schema changes. |
+| Automation | Review workflow permissions, pinned actions and build scripts before approving a run. |
+
+The [CI workflow](https://github.com/changhyuni/efadump/actions/workflows/ci.yml) runs read-only checks when a PR opens or changes. **Required checks** succeeds when the build and libfabric jobs pass. Repository owners can enforce this status in the branch ruleset for `main`.
+
+Reproduce the reported behavior, resolve review comments and check the latest commit before merging. Verify CI on `main` after the merge. Follow the [release process](docs/RELEASING.md) for versioned builds.
+
+Dependabot checks Go modules and GitHub Actions monthly. Review upstream changes and permissions before merging updates.
+
+Contributions follow the [project license](LICENSE). The BPF sources retain the alternatives in their SPDX declarations.

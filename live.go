@@ -137,8 +137,8 @@ func live(ctx context.Context, t target, duration time.Duration, o *output, log 
 	if err := checkPID(t.pid); err != nil {
 		return err
 	}
-	if duration <= 0 {
-		return errors.New("duration must be positive")
+	if duration < 0 {
+		return errors.New("duration must be nonnegative")
 	}
 	driver := t.layer == "driver" || t.layer == "both"
 	ofi := t.layer == "ofi" || t.layer == "both"
@@ -185,6 +185,9 @@ func live(ctx context.Context, t target, duration time.Duration, o *output, log 
 	if err != nil {
 		return err
 	}
+	if t.bufferKiB != 0 {
+		spec.Maps["events"].MaxEntries = uint32(t.bufferKiB) * 1024
+	}
 	if err = rlimit.RemoveMemlock(); err != nil {
 		fmt.Fprintln(log, "warning: memlock:", err)
 	}
@@ -224,8 +227,12 @@ func live(ctx context.Context, t target, duration time.Duration, o *output, log 
 	// Detach producers before Flush, even if stdout is slow or the ring stays busy.
 	go func() {
 		defer close(stopped)
-		timer := time.NewTimer(duration)
-		defer timer.Stop()
+		var deadline <-chan time.Time
+		if duration > 0 {
+			timer := time.NewTimer(duration)
+			defer timer.Stop()
+			deadline = timer.C
+		}
 		tick := time.NewTicker(100 * time.Millisecond)
 		defer tick.Stop()
 		for {
@@ -233,7 +240,7 @@ func live(ctx context.Context, t target, duration time.Duration, o *output, log 
 			case <-done:
 				return
 			case <-ctx.Done():
-			case <-timer.C:
+			case <-deadline:
 			case <-tick.C:
 				if dead, err := exited(fd); !dead && err == nil {
 					continue
