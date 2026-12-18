@@ -1,38 +1,43 @@
-# Contributing to efadump
+# Contributing
 
-A demo or isolated sockets workload is enough for most changes. No AWS account is required. Read [capture handling](SECURITY.md) before sharing an example.
+Use the demo or an isolated libfabric sockets workload for most changes. Both work without an AWS account.
 
-## Send a pull request
+## Open a pull request
 
-1. Check [issues](https://github.com/changhyuni/efadump/issues) and [open pull requests](https://github.com/changhyuni/efadump/pulls). A bug fix with a small reproducer can go straight to a PR. For a new probe or schema, describe the source of truth and privacy implications first.
-2. Fork the repository, branch from current `main` and keep the patch focused. Include a regression test and a command that a reviewer can copy. Use a draft PR if feedback would help.
-3. Follow the [build guide](README.md). Format changed Go files with `gofmt`. Run the relevant checks below. If you change an event field, review the Go reader and writer, fixtures, CLI filters, documentation and Lua fields together.
-4. Open a PR against `main`. Link related issues and describe what you observed, what you could not test and any overhead. Use only synthetic values or public fixtures in the PR.
-5. Respond to review on the same branch. Every update runs the checks again. If a conflict appears, update from `main` and rerun the affected tests.
+1. Check [issues](https://github.com/changhyuni/efadump/issues) and [pull requests](https://github.com/changhyuni/efadump/pulls) for related work. For a new probe, describe the data source and privacy implications.
+2. Branch from `main`. Keep the change focused and add a regression test where possible.
+3. Write all documentation in English. Use plain headings, concise instructions and reproducible examples. Omit emoji and decorative symbols.
+4. Open a PR against `main`. Include the expected result, the tests you ran and any hardware limitations. Use synthetic values in examples. Keep production captures and raw logs private.
 
 ## Test locally
 
+Follow the [build instructions](docs/USAGE.md#installation). Run the relevant checks as an ordinary Linux user.
+
 ```bash
-make clean && make           # generates bpf/trace.o before Go embeds it
-make test                    # Go, vet, native metadata and handler tests
+make clean && make
+make test
 go test -race ./...
-make smoke                   # libfabric sockets, trace hook and MR workload
+make smoke
 make test-wireshark test-extcap
-make dist                    # builds, hashes, unpacks and tests the archive
+make dist
 ```
 
-`make check` runs the test suites, formatting and race checks together. Use an ordinary user for extcap. For capture format or version changes, run `make example` before testing and review the binary fixture diff with `./bin/efadump -r examples/efadump-demo.pcapng`. The real fixture is from an isolated sockets workload. Do not replace it with operational traces.
+`make check` runs the test suites, formatting check and race detector together. `make dist` builds the release archive and tests the extracted CLI. For version or capture format changes, run `make example` before testing. Inspect the resulting capture with `./bin/efadump -r examples/efadump-demo.pcapng`.
 
-## Maintainer review
+## Review
 
-| Area | Review questions |
-|---|---|
-| Probes and ABI | Is the selected PID enforced? Are unsupported symbols, misses, races and drop counters covered? |
-| Metadata and filters | Are unknown lengths distinct from zero? Can logs, keys, virtual addresses or application bytes reach any output? |
-| Capture files | Does the parser reject malformed records? Can rotation overwrite an unrelated file? Does TShark agree on field values? |
-| Compatibility | Do existing commands and `efadump/1` captures still work? Does an incompatible encoding have a new schema identifier and migration notes? |
-| Dependencies and CI | Are action revisions pinned? Are PR jobs read-only and independent of maintainer secrets? |
+| Area | Check |
+| --- | --- |
+| Probes | Verify PID scope, symbol coverage, missing metadata and loss counters. |
+| Privacy | Check every output for raw addresses, transport keys and application data. |
+| Files | Test malformed records, rotation and protection of existing files. |
+| Compatibility | Check existing commands, fixtures, JSON fields and the Wireshark plugin. Document schema changes. |
+| Automation | Review workflow permissions, pinned actions and build scripts before approving a run. |
 
-Reproduce the example, check the test logs and request specific changes when necessary. For first-time contributors, inspect workflow and build-script changes before approving a pending run. Never execute a fork's code with release credentials. After **Required checks** passes and review is resolved, squash a focused PR with a clear title, link the issue and check the new `main` run. There is no automatic merge. A failing change can be reverted with a new PR. See [release management](docs/RELEASING.md).
+The [CI workflow](https://github.com/changhyuni/efadump/actions/workflows/ci.yml) runs read-only checks when a PR opens or changes. **Required checks** succeeds when the build and libfabric jobs pass. Repository owners can enforce this status in the branch ruleset for `main`.
 
-Contributions use the project license with the existing SPDX alternatives preserved for the BPF sources.
+Reproduce the reported behavior, resolve review comments and check the latest commit before merging. Verify CI on `main` after the merge. Follow the [release process](docs/RELEASING.md) for versioned builds.
+
+Dependabot checks Go modules and GitHub Actions monthly. Review upstream changes and permissions before merging updates.
+
+Contributions follow the [project license](LICENSE). The BPF sources retain the alternatives in their SPDX declarations.

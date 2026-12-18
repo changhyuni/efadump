@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.4.0 · 2026-12-18
+## 0.4.0 - 2026-12-18
 
 Experimental Linux x86-64 build. Live EFA attachment still needs a hardware test.
 
@@ -12,7 +12,7 @@ Experimental Linux x86-64 build. Live EFA attachment still needs a hardware test
 
 The event schema remains `efadump/1`. Existing commands and captures continue to work. Download the archive and SHA256SUMS together and run `sha256sum -c SHA256SUMS` before extracting.
 
-## 0.3.0 · 2026-12-17
+## 0.3.0 - 2026-12-17
 
 Initial open-source preview for Linux x86-64.
 
