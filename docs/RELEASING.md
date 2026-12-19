@@ -2,6 +2,21 @@
 
 A release starts with a reviewed pull request. The release workflow builds a draft. A maintainer reviews the files and publishes the release.
 
+## Decide what the release can claim
+
+Collect user-facing notes from merged PRs in the version's changelog section. The workflow reads that section. Treat PR descriptions as review input.
+
+| Evidence | Supported statement |
+| --- | --- |
+| Demo replay and sockets CI | The tested CLI, parser and local integration paths passed. |
+| EFA MR workload with hook events | The tested libfabric build exposed the observed registrations. |
+| Two EFA workers with data verification and traces on both peers | The recorded configuration passed the message test. |
+| Driver attachment, matched MR pairs and checked loss counters | The recorded driver and kernel exposed the observed MR lifetimes. |
+
+Link hardware reports to the tested commit and configuration. Keep experimental builds marked as pre-releases while live coverage is incomplete. State which paths remain untested. Test GPU memory and NCCL separately before making claims about them.
+
+Defer publication for a known disclosure of sensitive capture data, a broken replay compatibility promise, a failing required check or an asset mismatch. Record the fix and repeat the affected checks before publishing.
+
 ## Prepare the version
 
 1. Choose a patch version for a compatible fix or a minor version for a feature. Document breaking changes and migration steps. Version the capture schema separately.
