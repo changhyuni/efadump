@@ -77,6 +77,8 @@ sudo ./bin/efadump -i both --pid "$PID" --duration 30s -B 8192 -c 100 'mr or wri
 - `-B` sets the ring buffer in KiB. Use a power of two from 4 to 262144. The default is 4096.
 - `--lib` selects the library mapped by the process. Its device and inode must match. For separate debug symbols, pass `--symbols` with a matching GNU build ID.
 
+For a resolved library, `doctor` lists `reg`, `regv` and `regattr` for each MR symbol family. A library can contain several families. A visible function can still be unused by the workload. See [single-node validation](VALIDATION.md#single-node) to test the selected fabric.
+
 ### Read a trace hook
 
 When you can restart a workload, use `FI_HOOK=trace` to read supported libfabric records. This local example uses the sockets test program built from source with `make bin/loopback`. It requires the libfabric development package, the sockets provider and trace hook support.
@@ -90,15 +92,50 @@ env -u FI_LOG_LOCATION -u FI_LOG_SUBSYS -u FI_LOG_PROV \
 
 Pipe the raw stream directly to the parser. It may contain addresses and transport keys. The parser discards unrelated diagnostics. Check the workload exit status separately. For EFA, `hook` defaults to `--provider efa`. In hook mode `--pid` refers to the PID in the log.
 
+### Explain NCCL initialization
+
+Pipe one job's initialization log into the local parser. Try this synthetic example without a GPU, cluster or live probes.
+
+```bash
+printf '%s\n' \
+  'NCCL INFO NET/OFI Selected provider is efa, fabric is efa-direct (found 4 nics)' \
+  'NCCL INFO Using network Libfabric' | ./bin/efadump explain nccl
+```
+
+Expect `efa_selected`, `fabric=efa-direct`, `nics=4` and `init=unknown`. To inspect a Kubernetes job, collect the full initialization with `NCCL_DEBUG=INFO` including INIT and NET. Replace the example namespace, Pod and container.
+
+```bash
+set -o pipefail
+kubectl logs -n training worker-0 -c trainer | ./bin/efadump explain nccl --json
+```
+
+The parser groups standard `host:pid:tid [device]` lines by host, PID and local device. Threads share a stream. Stream numbers are local to this input. Explicit plugin and communicator restarts can create additional attempts. Bare `NCCL INFO` and `NCCL WARN` lines share a single stream, so feed them one process at a time. Avoid interleaved communicators and concatenated runs. Unrecognized prefixes are skipped.
+
+| Finding | Interpretation |
+| --- | --- |
+| `efa_selected` | Both the Libfabric network and the EFA provider were selected. Verify initialization and message delivery separately. |
+| `socket_selected` | NCCL explicitly selected Socket. A bootstrap socket alone does not qualify. |
+| `other_transport` | The log selected another network or provider. |
+| `invalid_topology`, `ofi_init_failed` | A recognized NET/OFI warning indicates a topology or initialization failure. Earlier provider selection can still be present. |
+| `insufficient_evidence`, `conflicting_evidence` | Check log boundaries, missing lines and the plugin version before drawing a conclusion. |
+
+JSON Lines output contains one record per observed attempt. The exit status describes parsing, so inspect `finding` and `initialization` for job results. A false `gdrdma_observed` or `gda_context_observed` means the corresponding marker was absent. A GDAKI context alone cannot establish traffic volume. Device-initiated work can bypass host probes.
+
+The parser omits hostnames, process IDs and raw messages. Keep the original logs private. Input requires a recognized INFO or WARN line and allows up to 1,024 reports and lines shorter than 1 MiB. The JSON output is separate from the capture schema.
+
 ### Inspect port counters
 
 Choose a device reported by `doctor`. The following example uses port 1.
 
 ```bash
 ./bin/efadump counters --device rdmap0s31 --port 1 --interval 1s --samples 10 --json
+./bin/efadump counters --device rdmap0s31 --device rdmap0s32 --samples 3
+./bin/efadump counters --all-efa --samples 3 --json
 ```
 
-The first read sets a baseline. Each sample reports available counter deltas and flags resets. Port counters include all processes on the port. An API retry and a network retransmission describe different events.
+Repeat `--device` or use `--all-efa` to discover devices with a visible `device/driver` link to `efa` at startup. The same port number applies to every device. The first sweep sets a baseline. Each subsequent sweep reads all devices before printing one row per port. Reads are sequential. Use the measured `window_ns` in JSON to compute rates.
+
+The sampler checks 22 known counters. It omits unavailable deltas and lists decreased values under `reset` and newly absent fields under `missing`. A returning field needs a new baseline. A port with no readable supported counters stops the run. Port activity includes other processes. An API retry and a network retransmission describe different events.
 
 ## Filters
 
@@ -114,7 +151,7 @@ Place options before a quoted expression. Parentheses group terms. The remaining
 | `tag m18e70` | 2 |
 | `less 128` | 1 |
 
-**Numbers.** Compare `pid`, `tid`, `bytes`, `rc` or `call` with `=`, `==`, `!=`, `<`, `<=`, `>` or `>=`. Missing values fail every comparison, including `!=`.
+**Numbers.** Compare `pid`, `tid`, `bytes`, `rc`, `cq_err`, `prov_errno` or `call` with `=`, `==`, `!=`, `<`, `<=`, `>` or `>=`. Missing values fail every comparison, including `!=`.
 
 - `len` and `size` are aliases for `bytes`. Use bytes, decimal units such as `MB`, or binary units such as `MiB`. Both `greater` and `less` include the boundary.
 - `call` and `call_ns` accept nanoseconds or durations such as `3us` and `1ms`.
@@ -188,6 +225,23 @@ Choose one rotation mode and a named file. Rotation creates the first file on th
 | `CQ`, `CQ_ERR` | Independent completion and error records. The parser does not associate them with individual submissions. |
 | `incomplete` | Metadata was unavailable, the I/O vector exceeded eight entries, the length overflowed, or the hook could not determine a DMA-BUF length. |
 
+### Interpret completion errors
+
+```bash
+./bin/efadump -r job.pcapng -v 'cq_err'
+./bin/efadump -r job.pcapng -v 'cq_err = 5 and prov_errno = 13'
+```
+
+The standalone `cq_err` term selects CQ_ERR events. A numeric comparison checks the libfabric error code. The separate `prov_errno` value belongs to the provider. The capture omits zero-valued codes. For EFA and efa-direct CQ_ERR events, verbose output explains these statuses.
+
+| Provider code | Meaning | Check |
+| ---: | --- | --- |
+| 10 | Receiver not ready | Posted receives and receiver progress |
+| 13 | Peer stopped responding | Remote process health and port timeouts |
+| 15 | Peer never responded | Peer startup and EFA connectivity |
+
+The numeric fields remain available for unknown codes and other providers. These hints do not identify the failed submission or prove a root cause.
+
 ### Pair memory regions
 
 ```bash
@@ -222,8 +276,9 @@ Open [efadump-demo.pcapng](../examples/efadump-demo.pcapng) or stream events as 
 | Retryable returns | `frame.comment contains "RETRY"` | `efadump.retry` |
 | CUDA declarations | `json.value.string == "CUDA"` | `efadump.hmem == "CUDA"` |
 | One MR lifetime | `json.value.string == "m18e70"` | `efadump.mr == "m18e70"` |
+| EFA receiver not ready | `frame.comment contains "receiver not ready"` | `efadump.efa_status == "receiver not ready"` |
 
-Read request size in **Info** or the JSON `bytes` field. **Length** measures the encoded event. With Lua, right-click `efadump.bytes` and select **Apply as Column**.
+Read request size in **Info** or the JSON `bytes` field. **Length** measures the encoded event. With Lua, right-click `efadump.bytes` and select **Apply as Column**. The demo has no CQ errors. On a capture with errors, the Lua filter derives each label from the event even if an older file has no descriptive frame comment.
 
 On Linux, run `bash scripts/install-wireshark.sh` as your desktop user and restart Wireshark. Choose **Demo events** or configure **Live EFA events** with a host PID, layer and duration. The installer grants no extra privileges. Remove an old version with `bash scripts/install-wireshark.sh uninstall` from its original directory before upgrading.
 

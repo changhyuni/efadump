@@ -4,6 +4,10 @@
 
 ## Test results
 
+The December 19, 2026 development run passed 33 Go tests, race detection, native C handler tests and 12 offline Kubernetes tests. TShark verified the EFA status labels against 12 synthetic CQ errors, including other providers and unknown codes. The local sockets workload completed nine registrations and nine closes. Synthetic symbols, simulated sysfs trees, sample NCCL messages and mocked Kubernetes responses exercise the diagnostics without verifying any physical device.
+
+Both C workloads passed syntax checks against eight libfabric header sets (`v2.1.0amzn5.0`, `v2.3.1amzn4.0`, `v2.4.0amzn5.0`, `v2.5.1`, `v2.6.0amzn1.0`, `v2.7.0amzn1.0`, `v2.7.0amzn2.0` and `v2.7.0amzn4.0`). Runtime compatibility on AWS remains open in [issue 6](https://github.com/changhyuni/efadump/issues/6).
+
 The December 18, 2026 run used v0.4.0. The [pull request checks](https://github.com/changhyuni/efadump/actions/runs/50193292153) cover the initial implementation.
 
 | Test | Result |
@@ -77,6 +81,21 @@ sudo ./bin/efadump -i driver --pid "$PID" --duration 40s --mr-summary
 
 Check successful `MR_REG` or `MR_DMABUF` returns against `MR_DEREG` events with the same tag. The workload issues nine registrations. Provider caching, internal buffers and the capture window can change the driver count. Record verifier messages, probe coverage and event loss separately.
 
+For a provider comparison, run the next two commands **one at a time**. Use only fabrics advertised on the host. Confirm the printed fabric and repeat the steps in the second terminal with each new PID.
+
+```bash
+FI_PROVIDER=efa ./bin/mr-workload efa 30 efa
+FI_PROVIDER=efa ./bin/mr-workload efa 30 efa-direct
+```
+
+```bash
+PID=12345
+./bin/efadump doctor --pid "$PID"
+sudo ./bin/efadump -i both --pid "$PID" --duration 40s --mr-summary 'mr'
+```
+
+Record which of `efa_mr_`, `efa_mr_cache_` and `efa_rdm_mr_` have visible `regattr` functions. Check for nine successful OFI MR events at 64 KiB, 1 MiB and 4 MiB repeated three times. Compare driver counts separately. A symbol match cannot establish which table was used. Record unsupported fabrics, missing symbols and empty traces explicitly. Share only aggregate evidence in [issue 6](https://github.com/changhyuni/efadump/issues/6).
+
 ### Two nodes
 
 1. Record the instance type, AMI, kernel, EFA driver, libfabric, aws-ofi-nccl and container image digest. Confirm the selected provider in the application log.
@@ -85,6 +104,16 @@ Check successful `MR_REG` or `MR_DMABUF` returns against `MR_DEREG` events with 
 4. Check API retries, call duration, CQ entries and port counter deltas independently. Hardware work can bypass CPU probes, and libfabric can emulate RMA operations.
 
 Test DMA-BUF, CUDA memory, device-initiated transfers and container PID visibility separately. Record versions and aggregate counts only. Follow the [capture policy](../SECURITY.md) before sharing results.
+
+### Optional vLLM and NIXL experiment
+
+Use a dedicated prefill and decode pair with a confirmed [NIXL LIBFABRIC backend](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/efa-start-nixl.html). Check the installed vLLM version against its [connector metrics](https://docs.vllm.ai/en/latest/features/nixl_connector_usage/). Keep request count, prompt length, batching and placement fixed.
+
+1. Measure an idle window. Repeat with a fixed request batch and no tracer. On each worker, run `./bin/efadump counters --all-efa --interval 1s --samples 30 --json` over each window.
+2. Compare the same 30 seconds of `vllm:nixl_post_time_seconds` and `vllm:nixl_xfer_time_seconds` per worker. For a classic histogram, divide the change in `_sum` by the change in `_count` only when the count increased and the process did not restart. Record the change in `vllm:nixl_bytes_transferred_sum` and any increase in the failed transfer counter.
+3. Repeat with a short single-PID trace. Compare workload latency, per-port bytes, retransmissions and capture losses. Discard intervals with resets or missing required counters. Report extra overhead separately.
+
+This experiment compares time windows. Shared ports and asynchronous work prevent assigning a counter delta to an individual KV transfer. efadump does not collect vLLM metrics or trace NIXL directly.
 
 ## References
 
