@@ -18,40 +18,57 @@ LOSS_FIELDS = ("ring_dropped", "map_failures", "orphan_exits", "bad_metadata", "
 
 
 def driver_result(lines):
-    """Accept only the aggregate summary emitted by a single driver session."""
+    """Accept only allowlisted aggregate fields from one unfiltered lab session."""
+    counts = ("events", "shown", "errors", "incomplete", "retry")
+    checks = ("capture_exit", "replay_exit", "replay_events")
+    fields = MR_FIELDS + LOSS_FIELDS + counts + checks + ("lab_driver",)
     values = {}
     sessions = 0
-    ended = False
+    fatal = False
     for line in lines:
-        if line.startswith("tracing host pid="):
+        if line.startswith("efadump:"):
+            fatal = True
+        elif line.startswith("tracing host pid="):
             sessions += 1
             require(" layer=driver " in line, "Expected the driver lab log.")
-        elif line.startswith(("mr_registered=", "ring_dropped=", "events=")):
+        elif line.startswith(("mr_registered=", "ring_dropped=", "events=", "lab_driver=",
+                              "capture_exit=", "replay_exit=")):
             for token in line.split():
                 name, _, value = token.partition("=")
-                if name not in MR_FIELDS + LOSS_FIELDS + ("events", "errors", "incomplete", "retry"):
+                if name not in fields:
                     continue
                 require(name not in values, "Use one driver log per report.")
                 values[name] = int(value) if re.fullmatch("[0-9]{1,20}", value) else None
-            if line.startswith("events="):
-                ended = True
     require(sessions <= 1, "Use one driver session per report.")
-    result = "Inconclusive"
+    # Older summary logs lack the wrapper's exit records. Preserve their
+    # aggregate result and identify the missing independent evidence.
+    wrapped = "lab_driver" in values or any(k in values for k in checks)
     quality = LOSS_FIELDS + ("errors", "incomplete", "retry")
-    if sessions == 1 and ended and (values.get("events") or 0) > 0:
-        if any((values.get(k) or 0) > 0 for k in quality):
-            result = "Fail"
-        elif (
-            all(values.get(k) == 0 for k in quality + MR_FIELDS[2:])
-            and (values.get("mr_paired") or 0) > 0
-            and values["mr_paired"] == values.get("mr_registered")
-            and values["events"] == 2 * values["mr_paired"]
-        ):
-            result = "Pass"
+    events = values.get("events")
+    result = "Inconclusive"
+    if fatal or any((values.get(k) or 0) > 0 for k in quality + checks[:2]):
+        result = "Fail"
+    elif (
+        sessions == 1 and events and events == values.get("shown")
+        and all(values.get(k) == 0 for k in quality + MR_FIELDS[2:])
+        and (values.get("mr_paired") or 0) > 0
+        and values["mr_paired"] == values.get("mr_registered")
+        and events == 2 * values["mr_paired"]
+        and (not wrapped or (
+            values.get("lab_driver") == 1
+            and values.get("capture_exit") == values.get("replay_exit") == 0
+            and values.get("replay_events") == events
+        ))
+    ):
+        result = "Pass"
     evidence = ", ".join(
         f"{k}={values[k] if values.get(k) is not None else 'unknown'}"
-        for k in MR_FIELDS + quality
+        for k in MR_FIELDS + LOSS_FIELDS + counts + (checks if wrapped else ())
     )
+    if fatal:
+        evidence += ", CLI error"
+    if not wrapped:
+        evidence += ". Legacy summary only. Verify capture and replay exits separately."
     return result, evidence
 
 
