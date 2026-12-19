@@ -119,6 +119,32 @@ env -u FI_LOG_LOCATION -u FI_LOG_SUBSYS -u FI_LOG_PROV \
 
 Pipe the raw stream directly to the parser. It may contain addresses and transport keys. The parser discards unrelated diagnostics. Check the workload exit status separately. For EFA, `hook` defaults to `--provider efa`. In hook mode `--pid` refers to the PID in the log.
 
+### Compare GPU and EFA placement
+
+Use `topology` on the worker hosting the job. It reads Linux sysfs once without attaching probes. It requires no CUDA library, NVIDIA utility or Kubernetes client. Try the first command without hardware. For the last two commands, replace the example identifiers with values from the worker.
+
+```bash
+./bin/efadump topology --demo
+./bin/efadump topology
+./bin/efadump topology --gpu 00000000:1A:00.0 --device rdmap0s31
+./bin/efadump topology --gpu 0000:1a:00.0 --device 0000:1a:01.0 --json
+```
+
+Each row compares one NVIDIA display-class PCI function bound to the `nvidia` driver with one RDMA device bound to `efa`. Use `--gpu` with a PCI domain, bus, device and function. A zero-padded eight-digit domain from `nvidia-smi` is accepted. Use `--device` with an RDMA name or PCI ID. Omit either option to include every visible match. An unreadable inventory, no visible pair or an unmatched selector causes a nonzero exit.
+
+The `NUMA` column compares kernel node numbers. A missing, invalid or negative node yields `unknown`. PCI hierarchy and NUMA are independent observations.
+
+| `PCIE` | Evidence | `COMMON` |
+| --- | --- | --- |
+| `shared_bridge` | Both paths pass through a common PCI function below the root. | Deepest shared bridge ID |
+| `shared_root` | The paths meet at the root with no shared bridge visible. | Root such as `pci0000:00` |
+| `different_roots` | Both roots are visible and differ. | `-` |
+| `unknown` | A root cannot be established from the visible path. | `-` |
+
+`--json` emits one `efadump/topology/1` object. Join `pairs[].gpu_pci` to `gpus[].pci` and `pairs[].device` to `efas[].device`. Each endpoint includes the PCI ID, NUMA node, PCIe root and ordered bridge IDs from root to device. A missing NUMA node is `null`. A known root with no bridges has an empty list. An unknown path has `pcie_root: "unknown"` and `bridges: null`. Demo output always has `synthetic: true`.
+
+The inventory describes the visible PCI hierarchy. A container can see devices outside its allocation. GPU ordinals and MIG partitions cannot be resolved from PCI IDs alone. Check [Pod allocation](https://github.com/changhyuni/efadump/tree/main/examples/kubernetes#inspect-an-existing-gpu-pod) separately. A shared bridge alone cannot confirm GPUDirect RDMA, a selected network path or performance. Keep device identifiers local.
+
 ### Explain NCCL initialization
 
 Pipe one job's initialization log into the local parser. Try this synthetic example without a GPU, cluster or live probes.

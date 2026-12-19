@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Compare visible NVIDIA GPU and EFA PCI paths and NUMA nodes with `topology`. Try `topology --demo` without hardware.
+- Inspect one Kubernetes container's GPU and EFA requests and DRA placement with the read-only `placement.py` example.
 - Detect `efa_rdm_mr_` registrations and the `efa_proto_` MR, message and RMA functions in libfabric 2.8.
 - Check provider symbol coverage with `doctor --json`. Use `--expect-fabric efa` or `--expect-fabric efa-direct` to require a complete reference family.
 - Read NCCL initialization logs with `explain nccl` to check transport selection and diagnose plugin failures. Recognize rank-prefixed initialization markers and separate sequential attempts.

@@ -4,7 +4,7 @@
 
 ## Test results
 
-The December 19, 2026 development run passed 40 Go tests, race detection, native C handler tests and 13 offline Kubernetes tests. TShark verified the EFA status labels against 12 synthetic CQ errors, including other providers and unknown codes. The local sockets workload completed nine registrations and nine closes. Synthetic symbols, simulated sysfs trees, sample NCCL messages and mocked Kubernetes responses exercise the diagnostics without verifying any physical device.
+The December 19, 2026 development run passed 46 Go tests, race detection, native C handler tests and 22 offline Kubernetes tests. TShark verified the EFA status labels against 12 synthetic CQ errors, including other providers and unknown codes. The local sockets workload completed nine registrations and nine closes. Synthetic symbols, simulated sysfs trees, sample NCCL messages and mocked Kubernetes responses exercise the diagnostics without verifying any physical device.
 
 Both C workloads passed syntax checks against eight libfabric header sets (`v2.1.0amzn5.0`, `v2.3.1amzn4.0`, `v2.4.0amzn5.0`, `v2.5.1`, `v2.6.0amzn1.0`, `v2.7.0amzn1.0`, `v2.7.0amzn2.0` and `v2.7.0amzn4.0`). Runtime compatibility on AWS remains open in [issue 6](https://github.com/changhyuni/efadump/issues/6).
 
@@ -34,6 +34,18 @@ make dist
 ```
 
 The CO-RE test reads `/sys/kernel/btf/vmlinux` or the x86-64 BTF file in `EFADUMP_TEST_BTF`. It skips relocation checks if neither is available.
+
+### GPU and EFA placement
+
+```bash
+./bin/efadump topology --demo --json
+go test -count=1 -run 'Topology|PCIPath'
+make test-examples
+```
+
+The demo has two GPUs and three adapters. The separate scale tests build synthetic sysfs and DRA inventories with eight GPUs and 32 adapters. Both enumerate 256 pairs. In these fixtures, 32 pairs share a PCIe root and 64 share a NUMA node in the host view. Selecting the last GPU and EFA by PCI ID returns exactly the corresponding host row. These counts describe the fixtures only.
+
+The tests also cover absent NUMA values, incomplete PCI paths, non-EFA adapters, replaced containers, incomplete pool generations and allocations limited to a single claim request.
 
 ### Provider symbol coverage
 
@@ -122,6 +134,12 @@ sudo ./bin/efadump -i both --pid "$PID" --duration 40s --mr-summary 'mr'
 
 Record which of `efa_mr_`, `efa_mr_cache_`, `efa_rdm_mr_` and `efa_proto_mr_` have visible `regattr` functions. Check for nine successful OFI MR events at 64 KiB, 1 MiB and 4 MiB repeated three times. Compare driver counts separately. A symbol match cannot establish which table was used. Record unsupported fabrics, missing symbols and empty traces explicitly. Share only aggregate evidence in [issue 6](https://github.com/changhyuni/efadump/issues/6).
 
+### GPU worker
+
+1. On the selected worker, compare `./bin/efadump topology --json` with the GPU PCI IDs from `nvidia-smi --query-gpu=pci.bus_id --format=csv,noheader`. Compare each EFA with `readlink -f /sys/class/infiniband/DEVICE/device`. Substitute the RDMA name for `DEVICE`.
+2. Compare the visible parent paths and `numa_node` files for one pair. Check that a node of `-1` yields an unknown comparison. Repeat with `--gpu` and `--device` for those PCI IDs.
+3. For an [existing GPU Pod](https://github.com/changhyuni/efadump/tree/main/examples/kubernetes#inspect-an-existing-gpu-pod), check claim reservations, selected container requests and current ResourceSlice attributes independently. Keep missing evidence explicit. Publish only aggregate results.
+
 ### Two nodes
 
 1. Record the instance type, AMI, kernel, EFA driver, libfabric, aws-ofi-nccl and container image digest. Confirm the selected provider in the application log.
@@ -143,6 +161,7 @@ This experiment compares time windows. Shared ports and asynchronous work preven
 
 ## References
 
+- [Linux PCI sysfs](https://docs.kernel.org/PCI/sysfs-pci.html), [PCI NUMA attributes](https://www.kernel.org/doc/Documentation/ABI/testing/sysfs-bus-pci), [NVIDIA device selection](https://docs.nvidia.com/deploy/nvidia-smi/index.html) and [Kubernetes ResourceSlice](https://kubernetes.io/docs/reference/kubernetes-api/resource/resource-slice-v1/)
 - [EFA driver](https://codebrowser.dev/linux/linux/drivers/infiniband/hw/efa/efa_verbs.c.html), [libfabric memory regions](https://ofiwg.github.io/libfabric/main/man/fi_mr.3.html), [RMA operations](https://ofiwg.github.io/libfabric/main/man/fi_rma.3.html) and [EFA provider](https://ofiwg.github.io/libfabric/main/man/fi_efa.7.html)
 - [Trace hook implementation](https://github.com/ofiwg/libfabric/blob/v2.1.0/prov/hook/trace/src/hook_trace.c), [EFA tracepoints](https://github.com/ofiwg/libfabric/blob/v2.5.1/prov/efa/docs/lttng.md) and [device-initiated networking](https://github.com/aws/aws-ofi-nccl/blob/master/doc/gin-getting-started.md)
 - [AWS EFA monitoring](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/efa-working-monitor.html) and [EFA with NCCL](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/efa-start-nccl.html)
