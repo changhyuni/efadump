@@ -4,7 +4,7 @@
 
 ## Test results
 
-The December 19, 2026 development run passed 33 Go tests, race detection, native C handler tests and 12 offline Kubernetes tests. TShark verified the EFA status labels against 12 synthetic CQ errors, including other providers and unknown codes. The local sockets workload completed nine registrations and nine closes. Synthetic symbols, simulated sysfs trees, sample NCCL messages and mocked Kubernetes responses exercise the diagnostics without verifying any physical device.
+The December 19, 2026 development run passed 40 Go tests, race detection, native C handler tests and 13 offline Kubernetes tests. TShark verified the EFA status labels against 12 synthetic CQ errors, including other providers and unknown codes. The local sockets workload completed nine registrations and nine closes. Synthetic symbols, simulated sysfs trees, sample NCCL messages and mocked Kubernetes responses exercise the diagnostics without verifying any physical device.
 
 Both C workloads passed syntax checks against eight libfabric header sets (`v2.1.0amzn5.0`, `v2.3.1amzn4.0`, `v2.4.0amzn5.0`, `v2.5.1`, `v2.6.0amzn1.0`, `v2.7.0amzn1.0`, `v2.7.0amzn2.0` and `v2.7.0amzn4.0`). Runtime compatibility on AWS remains open in [issue 6](https://github.com/changhyuni/efadump/issues/6).
 
@@ -34,6 +34,32 @@ make dist
 ```
 
 The CO-RE test reads `/sys/kernel/btf/vmlinux` or the x86-64 BTF file in `EFADUMP_TEST_BTF`. It skips relocation checks if neither is available.
+
+### Provider symbol coverage
+
+These Linux x86-64 builds used EFA, shared memory, sockets and the trace hook. The reference includes 17 base names and 24 protocol names. GNU nm provided an independent list of defined functions. Counts measure symbol resolution only.
+
+| Source | Protocol family | [Previous build](https://github.com/changhyuni/efadump/commit/f600c5eae8aa0d375a15d4ae8dab10d60376d659) | Current build | Stripped | With matching debug file |
+| --- | --- | ---: | ---: | ---: | ---: |
+| [AWS 2.7.0amzn4.0](https://github.com/aws/libfabric/tree/bf0a10feecea3cd1e6ec616edb439653150b1fe1) | `rdm` | 41 | 41 | 0 | 41 |
+| [OFIWG 2.8.0](https://github.com/ofiwg/libfabric/tree/6a2a5a59fcbf9a2797a2e39ba4a5c5370b4d8a44) | `proto` | 17 | 41 | 0 | 41 |
+
+For each build, set `LIB` to the absolute path of the unstripped shared library. The following commands modify a temporary copy only.
+
+```bash
+tmp=$(mktemp -d)
+cp "$LIB" "$tmp/libfabric.so"
+objcopy --only-keep-debug "$tmp/libfabric.so" "$tmp/libfabric.debug"
+strip --strip-unneeded "$tmp/libfabric.so"
+for fabric in efa efa-direct; do
+  ./bin/efadump doctor --lib "$LIB" --expect-fabric "$fabric" --json
+  ./bin/efadump doctor --lib "$tmp/libfabric.so" --symbols "$tmp/libfabric.debug" \
+    --expect-fabric "$fabric" --json
+done
+./bin/efadump doctor --lib "$tmp/libfabric.so" --json
+```
+
+Both reference checks passed on the original images and on the stripped copies with matching debug files. Requiring either reference without the debug file failed on these stripped copies. The sockets workload passed with each library. Availability on a deployed EFA host depends on the installed build and its mapped provider.
 
 ### Expected captures
 
@@ -94,7 +120,7 @@ PID=12345
 sudo ./bin/efadump -i both --pid "$PID" --duration 40s --mr-summary 'mr'
 ```
 
-Record which of `efa_mr_`, `efa_mr_cache_` and `efa_rdm_mr_` have visible `regattr` functions. Check for nine successful OFI MR events at 64 KiB, 1 MiB and 4 MiB repeated three times. Compare driver counts separately. A symbol match cannot establish which table was used. Record unsupported fabrics, missing symbols and empty traces explicitly. Share only aggregate evidence in [issue 6](https://github.com/changhyuni/efadump/issues/6).
+Record which of `efa_mr_`, `efa_mr_cache_`, `efa_rdm_mr_` and `efa_proto_mr_` have visible `regattr` functions. Check for nine successful OFI MR events at 64 KiB, 1 MiB and 4 MiB repeated three times. Compare driver counts separately. A symbol match cannot establish which table was used. Record unsupported fabrics, missing symbols and empty traces explicitly. Share only aggregate evidence in [issue 6](https://github.com/changhyuni/efadump/issues/6).
 
 ### Two nodes
 

@@ -79,6 +79,33 @@ sudo ./bin/efadump -i both --pid "$PID" --duration 30s -B 8192 -c 100 'mr or wri
 
 For a resolved library, `doctor` lists `reg`, `regv` and `regattr` for each MR symbol family. A library can contain several families. A visible function can still be unused by the workload. See [single-node validation](VALIDATION.md#single-node) to test the selected fabric.
 
+### Check provider symbols
+
+Run the first command for a host inventory. To check an image before a job, set `LIB` to the path of an x86-64 libfabric or EFA provider shared library. For a running process, use the host PID. All three checks run without attaching probes.
+
+```bash
+./bin/efadump doctor --json
+./bin/efadump doctor --lib "$LIB" --expect-fabric efa --json
+./bin/efadump doctor --pid "$PID" --expect-fabric efa-direct --json
+```
+
+`--json` writes one `efadump/doctor/1` object. Standard output omits paths, PIDs, addresses and raw messages. Keep stderr private. The host fields describe visibility. Counter directory counts include all visible RDMA devices. A null `driver_symbols` means the kernel listing could not be read.
+
+| `provider_state` | Meaning |
+| --- | --- |
+| `not_requested` | Host inventory only. |
+| `unresolved` | A PID-only lookup could not select a unique mapped library. Check the host PID and specify `--lib` if needed. |
+| `inspected` | The image was read. `matched_probes` counts distinct probe offsets. Each entry in `families` gives expected and matched name counts and a sorted list of missing functions. |
+
+By default, missing functions are advisory. With `--expect-fabric`, the command writes the report and returns a nonzero status if the requested reference is incomplete or unresolved. Invalid arguments, inaccessible images and mismatched debug files can fail before a report is available.
+
+| Reference | Required symbols |
+| --- | --- |
+| `efa` | All 24 names in either `rdm` or `proto`, including three MR, 14 message and seven RMA functions. Partial families cannot be combined. |
+| `efa-direct` | All 17 names in `base`, including three MR, seven message and seven RMA functions. |
+
+The optional `cache` family covers three MR functions. These reference sets describe [two tested builds](VALIDATION.md#provider-symbol-coverage). Other versions, inlining or stripping can change visibility. For a stripped image, add `--symbols "$DEBUG_FILE"` with a matching GNU build ID or try a separate trace hook run. Check the active fabric, successful attachment and observed returns separately.
+
 ### Read a trace hook
 
 When you can restart a workload, use `FI_HOOK=trace` to read supported libfabric records. This local example uses the sockets test program built from source with `make bin/loopback`. It requires the libfabric development package, the sockets provider and trace hook support.
@@ -109,7 +136,9 @@ set -o pipefail
 kubectl logs -n training worker-0 -c trainer | ./bin/efadump explain nccl --json
 ```
 
-The parser groups standard `host:pid:tid [device]` lines by host, PID and local device. Threads share a stream. Stream numbers are local to this input. Explicit plugin and communicator restarts can create additional attempts. Bare `NCCL INFO` and `NCCL WARN` lines share a single stream, so feed them one process at a time. Avoid interleaved communicators and concatenated runs. Unrecognized prefixes are skipped.
+The parser groups standard `host:pid:tid [device]` lines by host, PID and local device. Threads share a stream. Stream numbers are local to this input. Bare `NCCL INFO` and `NCCL WARN` lines share a single stream, so feed them one process at a time. Avoid interleaved communicators and concatenated runs. Unrecognized prefixes are skipped.
+
+The parser recognizes `Init START` and `Init COMPLETE` with communicator prefixes such as `ncclCommInitRank` and `[Rank 0] ncclCommInitRank`. After a completed attempt, the next explicit network or provider selection starts a new attempt even if it precedes `Init START`. An earlier EFA selection does not carry over.
 
 | Finding | Interpretation |
 | --- | --- |
@@ -131,11 +160,23 @@ Choose a device reported by `doctor`. The following example uses port 1.
 ./bin/efadump counters --device rdmap0s31 --port 1 --interval 1s --samples 10 --json
 ./bin/efadump counters --device rdmap0s31 --device rdmap0s32 --samples 3
 ./bin/efadump counters --all-efa --samples 3 --json
+./bin/efadump counters --all-efa --scope device --samples 3 --json
+./bin/efadump counters --all-efa --scope both --samples 3 --json
 ```
 
-Repeat `--device` or use `--all-efa` to discover devices with a visible `device/driver` link to `efa` at startup. The same port number applies to every device. The first sweep sets a baseline. Each subsequent sweep reads all devices before printing one row per port. Reads are sequential. Use the measured `window_ns` in JSON to compute rates.
+Repeat `--device` or use `--all-efa` to discover devices with a visible `device/driver` link to `efa` at startup. The first sweep sets a baseline. Each subsequent sweep reads all selected directories before printing any row. Reads are sequential. Use each row's measured `window_ns` to compute rates.
 
-The sampler checks 22 known counters. It omits unavailable deltas and lists decreased values under `reset` and newly absent fields under `missing`. A returning field needs a new baseline. A port with no readable supported counters stops the run. Port activity includes other processes. An API retry and a network retransmission describe different events.
+| `--scope` | Rows per device and interval |
+| --- | --- |
+| `port` (default) | One row for the selected port. The sampler checks 22 traffic and error counters. The same port number applies to every device. |
+| `device` | One row for the device. The sampler checks 12 common counters and two optional kernel verbs counters. Device rows omit `port`. Omit `--port` in this mode. |
+| `both` | One port row followed by one device row. Both directories must expose supported counters. |
+
+Inspect `delta.reg_mr_err`, `delta.create_qp_err` and `delta.create_cq_err` for registration, queue pair and completion queue failures. A device delta includes other processes and ports. Never sum device and port rows together or infer a specific Pod from a shared counter. An API retry and a network retransmission describe different events.
+
+Unavailable deltas are omitted. A decreased value appears under `reset` and a newly absent field under `missing`. A returning field needs a new baseline. If a selected directory has no readable supported counters, the command stops. Select a narrower scope on hosts with partial support.
+
+When readable, `lifespan_ms` reports the kernel's counter cache lifetime. If the measured window is shorter, `may_be_cached=true` warns that two reads could share a cached sample. Increase `--interval` before interpreting a zero delta. An absent lifetime leaves cache behavior unknown. efadump never changes this setting.
 
 ## Filters
 
@@ -184,7 +225,7 @@ printf '%s\n' job.pcapng examples/sockets-loopback.pcapng > paths.txt
 | `-w FILE` | Create a new pcapng file with mode 0600 subject to umask. `--pcapng` is an alias. |
 | `-w -` | Stream binary pcapng to stdout. Diagnostics stay on stderr. |
 | `--print` | Display text or JSON while saving to a named file. |
-| `convert` | Read efadump JSON Lines from stdin. Reject unknown fields. Port counters have a separate schema. |
+| `convert` | Read efadump event JSON Lines from stdin. Reject unknown fields. Diagnostic reports and counter rows have separate schemas. |
 
 Replay uses the embedded event timestamp and preserves input order. It accepts `efadump/1` events on Wireshark Upper PDU link type 252. The pcapng reader requires enhanced packet blocks and limits each block to 1 MiB. Ethernet captures and packet filters such as `host` and `port` are outside this format.
 
