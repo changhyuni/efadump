@@ -33,6 +33,14 @@ efadump \- trace AWS EFA call metadata or read saved event captures
 .B efadump explain nccl
 .RB [ \-\-json ]
 .br
+.B efadump topology
+.RB [ \-\-gpu
+.IR pci_id ]
+.RB [ \-\-device
+.IR name_or_pci_id ]
+.RB [ \-\-json ]
+.RB [ \-\-demo ]
+.br
 .B efadump counters
 .RB ( \-\-device
 .IR name " ... |"
@@ -108,6 +116,18 @@ process for unprefixed lines. With
 .B \-\-json
 print one record per observed stream and attempt.
 Exit status indicates parsing success. Check the finding for job diagnostics.
+.TP
+.B topology
+Compare visible NVIDIA GPUs and EFA devices using read-only sysfs data.
+Select a GPU by PCI ID and an EFA by RDMA name or PCI ID.
+Each row compares NUMA nodes and shows the deepest shared PCI bridge
+or root. Missing evidence yields unknown.
+The inventory cannot establish process access or traffic.
+Use
+.B \-\-json
+for one efadump/topology/1 report, or
+.B \-\-demo
+for synthetic devices. An empty selection returns nonzero.
 .TP
 .B counters
 Repeat
@@ -198,6 +218,7 @@ efadump \-i demo \-c 2 'write and bytes >= 1MiB'
 efadump \-r job.pcapng \-ttt 'retry or error'
 efadump \-r job.pcapng \-v 'cq_err and prov_errno = 13'
 efadump explain nccl \-\-json < init.log
+efadump topology \-\-demo \-\-gpu 0000:1a:00.0
 efadump doctor \-\-lib ./libfabric.so \-\-expect\-fabric efa \-\-json
 efadump counters \-\-all\-efa \-\-scope both \-\-samples 3
 efadump \-i driver \-\-pid 4242 \-\-mr\-summary
