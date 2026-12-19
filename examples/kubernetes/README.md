@@ -4,6 +4,36 @@ Use one Pod to exercise memory registration (MR). Add a second worker to check m
 
 The manifests and event checks have offline tests. Live EFA, the optional container build and driver attachment still need verification on a test cluster. See the [local examples](../README.md) to try efadump without AWS.
 
+## Inspect an existing GPU Pod
+
+This optional check is independent of the host-memory lab below. It uses only `kubectl get` in the current context. It creates no resources, executes no commands inside the Pod and needs no access to Pod logs. Run from the repository root with Python 3.9 or newer. Replace the example namespace, Pod and regular container.
+
+```bash
+kubectl config current-context
+python3 -B examples/kubernetes/placement.py \
+  --namespace training --pod worker-0 --container trainer
+```
+
+The helper reads the selected running Pod twice to detect replacement or a container restart. With explicit DRA claims it also needs permission to get those namespaced ResourceClaims and list ResourceSlices. Slice queries are filtered by node and driver. Keep output private because it can include PCI identifiers.
+
+| Allocation | What the report can show |
+| --- | --- |
+| Device plugin | The container's `vpc.amazonaws.com/efa` and `nvidia.com/gpu` requests. Counts alone leave `dra_root_coverage` unknown. |
+| Direct or template-backed DRA claim | Devices reserved for this Pod and referenced by this container. The helper matches driver, pool and device against the latest complete pool generation. |
+| Partial DRA evidence | Unsupported devices, ambiguous matches and incomplete pools contribute to `unresolved_devices`. An absent root leaves a pair's comparison unknown. |
+
+The `efadump/placement/1` JSON report uses zero-based indices into `devices`. For example, `{"gpu": 1, "efa": 0, "pcie_root": "same"}` compares the second device with the first. All resolved GPU and EFA combinations appear. `dra_root_coverage` describes the available comparisons across selected DRA allocations. A complete report can contain different roots. `process_visibility` stays unknown because the helper cannot verify runtime access, GPU selection or traffic.
+
+The example supports node-local `resource.k8s.io/v1` slices for full GPUs advertised by `gpu.nvidia.com` and Elastic Fabric Adapters advertised by `dra.net`. It checks the adapter type because this driver also publishes other network devices. MIG, VFIO, implicit extended-resource claims and other drivers need separate verification. A missing allocation, missing reservation or changing target stops the check.
+
+To inspect one reported pair, use the two PCI IDs on the same worker. Replace both synthetic IDs. If either ID is missing, leave the mapping unresolved.
+
+```bash
+./bin/efadump topology --gpu 0000:1a:00.0 --device 0000:1a:01.0 --json
+```
+
+Compare the worker's PCIe roots with the DRA attributes before interpreting NUMA placement. Repeat the checks after any reschedule. See [EKS EFA allocation](https://docs.aws.amazon.com/eks/latest/userguide/device-management-efa.html), [standard DRA attributes](https://kubernetes.io/docs/reference/node/dra-standard-device-attributes/) and the [host topology guide](../../docs/USAGE.md#compare-gpu-and-efa-placement).
+
 ## 1. Preview the manifests
 
 From the root of a source checkout, use Bash and Python 3.9 or newer. This step runs locally and needs no Kubernetes credentials.
