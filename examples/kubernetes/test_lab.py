@@ -6,11 +6,14 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import unittest
 from contextlib import redirect_stdout
+from pathlib import Path
 from unittest.mock import patch
 
 import lab
+import report
 
 
 class PodTests(unittest.TestCase):
@@ -68,7 +71,7 @@ class PodTests(unittest.TestCase):
                 lab.manifest("lab", ["a"], "img", huge=size)
 
     def test_shell_syntax(self):
-        for command in (lab.ENTRY, lab.STAGE, lab.TRACE):
+        for command in (lab.ENTRY, lab.STAGE, lab.TRACE, lab.TARGET, lab.TRIGGER):
             subprocess.run(["bash", "-n", "-c", command], check=True)
 
     def test_wrong_pod_is_rejected(self):
@@ -76,6 +79,64 @@ class PodTests(unittest.TestCase):
             kubectl.return_value.stdout = b'{"metadata":{"labels":{}}}'
             with self.assertRaisesRegex(SystemExit, "not a lab Pod"):
                 lab.inspect_pod("a")
+
+
+@patch.dict(os.environ, {"NS": "lab", "NODE_A": "worker-a", "IMAGE": "img"}, clear=True)
+class AllocationTests(unittest.TestCase):
+    def pod(self, cls=""):
+        pod = lab.manifest("lab", ["worker-a"], "img", cls)["items"][-1]
+        pod["metadata"]["uid"] = "pod-id"
+        pod["spec"]["nodeName"] = "worker-a"
+        pod["status"] = {
+            "containerStatuses": [{"name": "lab", "ready": True, "containerID": "containerd://" + "a" * 64}],
+            "resourceClaimStatuses": [{"name": "efa", "resourceClaimName": "efa-generated"}],
+        }
+        return pod
+
+    def preflight(self, *objects):
+        responses = [subprocess.CompletedProcess([], 0, json.dumps(x).encode()) for x in objects]
+        with patch.object(lab, "kubectl", side_effect=responses) as get, redirect_stdout(io.StringIO()) as out:
+            lab.preflight("a")
+        if len(objects) == 3:
+            self.assertEqual(get.call_args_list[1].args, ("get", "resourceclaim", "efa-generated", "-o", "json"))
+        return out.getvalue()
+
+    def test_plugin_preflight(self):
+        pod = self.pod()
+        self.assertIn("one EFA requested", self.preflight(pod, pod))
+        pod["spec"]["containers"][0]["resources"]["limits"].clear()
+        with self.assertRaisesRegex(SystemExit, "device plugin"):
+            self.preflight(pod)
+
+    def test_dra_preflight(self):
+        cls = os.environ["EFA_CLASS"] = "efa.networking.k8s.aws"
+        pod = self.pod(cls)
+        spec = lab.manifest("lab", ["worker-a"], "img", cls)["items"][0]["spec"]["spec"]
+        device = {"request": "efa", "driver": "dra.net", "device": "efa0"}
+        claim = {"spec": spec, "status": {
+            "reservedFor": [{"uid": "pod-id"}],
+            "allocation": {"devices": {"results": [device]}},
+        }}
+        self.assertIn("one EFA allocated", self.preflight(pod, claim, pod))
+        with patch.dict(device, driver="other"), self.assertRaisesRegex(SystemExit, "DRANET"):
+            self.preflight(pod, claim)
+        with patch.dict(claim["status"], reservedFor=[]), self.assertRaisesRegex(SystemExit, "reserved"):
+            self.preflight(pod, claim)
+        os.environ["EFA_CLASS"] = "wrong"
+        with self.assertRaisesRegex(SystemExit, "device class"):
+            self.preflight(pod, claim)
+
+    def test_replaced_target(self):
+        other = self.pod()
+        other["metadata"]["uid"] = "new"
+        with self.assertRaisesRegex(SystemExit, "changed"):
+            self.preflight(self.pod(), other)
+        os.environ["CID"] = "b" * 64
+        with patch.object(lab, "kubectl") as kube, patch.object(lab, "remote") as execute:
+            kube.return_value.stdout = json.dumps(other)
+            with patch.object(sys, "argv", ["lab.py", "trigger"]), self.assertRaisesRegex(SystemExit, "changed"):
+                lab.main()
+            execute.assert_not_called()
 
 
 class TraceTests(unittest.TestCase):
@@ -107,6 +168,7 @@ class TraceTests(unittest.TestCase):
             {"provider": "sockets"},
             {"source": "ofi"},
             {"synthetic": True},
+            {"incomplete": True},
             {"pid": 999},
             {"status": "error"},
             {"bytes": 1},
@@ -119,3 +181,40 @@ class TraceTests(unittest.TestCase):
             lab.check(self.mrs[::-1], "mr")
         with self.assertRaises(SystemExit):
             lab.check([], "server")
+
+    def test_private_issue_draft(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(subprocess, "run") as replay:
+            path = Path(directory) / "private.pcapng"
+            path.touch()
+            replay.return_value.returncode = 0
+            replay.return_value.stdout = b"".join(
+                json.dumps(dict(e, pid=123456, extra="secret")).encode() + b"\n" for e in self.mrs
+            )
+            with redirect_stdout(io.StringIO()) as out:
+                report.report(mr=path)
+            self.assertIn("MR hook | Pass | 9 MR", out.getvalue())
+            self.assertNotRegex(out.getvalue(), "123456|secret|private")
+            with self.assertRaisesRegex(SystemExit, "separate"):
+                report.report(server=path, client=path)
+            replay.return_value.stdout = b'{"synthetic":true}\n'
+            with self.assertRaisesRegex(SystemExit, "Synthetic"):
+                report.report(mr=path)
+
+    def test_driver_report(self):
+        log = [
+            "tracing host pid=123456 layer=driver duration=2m0s UTC",
+            "private path or log line",
+            "ring_dropped=0 map_failures=0 orphan_exits=0 bad_metadata=0 stale_calls=0",
+            "events=4 shown=4 retry=0 errors=0 incomplete=0",
+            "mr_registered=2 mr_paired=2 mr_unpaired=0 mr_unmatched_close=0 "
+            "mr_untagged=0 mr_ambiguous=0 mr_overflow=0 mr_peak=1 mr_max_ns=1000",
+        ]
+        result, evidence = report.driver_result(log)
+        self.assertEqual(result, "Pass")
+        self.assertNotRegex(evidence, "private|123456|mr_max_ns")
+        self.assertEqual(report.driver_result(log[:-1])[0], "Inconclusive")
+        for count, want in (("unknown", "Inconclusive"), ("1", "Fail")):
+            lines = [line.replace("ring_dropped=0", "ring_dropped=" + count) for line in log]
+            self.assertEqual(report.driver_result(lines)[0], want)
+        with self.assertRaises(SystemExit):
+            report.driver_result(log + log)
