@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+for args in 'sockets 0 efa' 'efa 0 unknown'; do
+    status=0
+    ./bin/mr-workload $args >/dev/null 2>&1 || status=$?
+    test "$status" = 2
+done
 # Raw libfabric logging can contain transport keys. Never tee it to a file.
 env -u FI_LOG_LOCATION -u FI_LOG_SUBSYS -u FI_LOG_PROV FI_PROVIDER=sockets FI_HOOK=trace FI_LOG_LEVEL=trace \
     timeout 15s ./bin/loopback 2>&1 | ./bin/efadump hook --provider sockets --json | \

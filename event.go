@@ -175,6 +175,23 @@ func (o *output) emit(e Event) error {
 	return nil
 }
 
+// EFA completion statuses in prov/efa/src/efa_errno.h, verified against
+// AWS libfabric 2.1 through 2.7. Never interpret a different provider's code.
+func (e Event) completionHint() (string, string) {
+	if e.Op != "CQ_ERR" || (e.Provider != "efa" && e.Provider != "efa-direct") {
+		return "", ""
+	}
+	switch e.ProvErr {
+	case 10:
+		return "receiver not ready", "check posted receives and receiver progress"
+	case 13:
+		return "peer stopped responding", "check remote process health and port timeouts"
+	case 15:
+		return "peer never responded", "check peer startup and EFA connectivity"
+	}
+	return "", ""
+}
+
 func (o *output) printEvent(e Event) error {
 	b := "?"
 	if e.Bytes != nil {
@@ -222,6 +239,12 @@ func (o *output) printEvent(e Event) error {
 		}
 		if e.ProvErr != 0 {
 			row += fmt.Sprintf(" prov_errno=%d", e.ProvErr)
+			if name, check := e.completionHint(); name != "" {
+				row += " (" + name + ")"
+				if o.verbose > 0 {
+					row += " [" + check + "]"
+				}
+			}
 		}
 		if e.Incomplete {
 			row += " incomplete"

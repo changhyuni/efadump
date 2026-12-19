@@ -76,9 +76,12 @@ kubectl create -f lab.json
 kubectl -n "$NS" wait --for=condition=Ready pod \
   -l app.kubernetes.io/name=efadump-lab --timeout=180s
 kubectl -n "$NS" get pods -o wide -l app.kubernetes.io/name=efadump-lab
+python3 lab.py preflight
 ```
 
 Stop on any error. Readiness requires `fi_info -p efa -t FI_EP_RDM` to report the EFA provider. Keep the original manifest for cleanup.
+
+The read-only preflight checks each named Pod, image, worker and container identity. In device plugin mode it verifies one EFA request and limit. In DRA mode it also needs permission to get the generated namespaced ResourceClaim. It checks the selected class, reservation for this Pod UID and one allocation from `dra.net`. Neither mode determines GPU locality or proves traffic.
 
 ## 4. Verify memory registration
 
@@ -94,6 +97,15 @@ PASS: 9 MR records at 64 KiB, 1 MiB and 4 MiB.
 ```
 
 Open the printed `efa-mr-*.pcapng` file in Wireshark and apply `json.value.string == "MR"`. The hook observes registration calls. A single Pod cannot establish cross-node delivery or kernel deregistration.
+
+To compare MR paths, run each supported fabric separately. These commands request an exact fabric from the EFA provider. An unavailable or mismatched fabric stops the run. Keep the two captures separate and record the requested fabric for each.
+
+```bash
+python3 lab.py mr --fabric efa
+python3 lab.py mr --fabric efa-direct
+```
+
+Use the [single-node probe procedure](../../docs/VALIDATION.md#single-node) for symbol coverage. The hook alone cannot verify uprobe attachment.
 
 ## 5. Exchange 4 KiB messages
 
@@ -114,20 +126,35 @@ For independent evidence, compare [EFA port counters](../../docs/USAGE.md#inspec
 
 Use an authorized Linux amd64 worker with containerd, `crictl`, `jq`, kernel BTF and permission to attach eBPF probes. Review the [script](capture-node.sh) and the [capture policy](../../SECURITY.md) first.
 
-1. On the workstation run `python3 lab.py target`. Record worker A and the full container ID.
+1. On the workstation run `python3 lab.py target`. This writes a marker in the lab volume. Record worker A and the full container ID privately.
 2. On worker A use a trusted checkout with `bin/efadump` built. From `examples/kubernetes` set `NS` and `CID` to the test namespace and the printed ID. Run `bash capture-node.sh "$NS" "$CID"`.
 3. Wait for the tracer line beginning with `tracing host pid=`. The waiting shell has not loaded libfabric yet, so an OFI lookup warning is expected.
-4. Run the following on the workstation.
+4. On the workstation, set `CID` to the same full ID without the `containerd://` prefix and trigger the workload.
 
 ```bash
+export CID='replace-with-the-64-character-id'
 python3 lab.py trigger
 kubectl -n "$NS" logs -f efadump-a -c lab
 kubectl -n "$NS" get pod efadump-a
 ```
 
-The helper checks the container identity and cgroup before using its host PID. The waiting shell replaces itself with the workload using `exec`, preserving the PID. Confirm the Pod reaches `Succeeded`.
+The worker checks the container identity and cgroup before using its host PID. The trigger checks the current ID and target marker. If the target changes, stop the original capture and repeat selection and attachment. The waiting shell replaces itself with the workload using `exec`, preserving the PID. Confirm the Pod reaches `Succeeded`.
 
 On the worker, inspect `efadump-driver.*/driver.pcapng` and `capture.log`. Look for successful `MR_REG` and `MR_DEREG` events with a matching tag and zero loss counters. Provider caching and internal buffers can change the count. An empty trace is inconclusive.
+
+## 7. Draft a hardware report
+
+Run the helper locally on an approved Linux x86-64 machine with `bin/efadump` built. Replace each example filename with one specific output from the lab. Supply any subset of tests, keeping server and client captures together. You can run the driver command separately on the worker to keep the log there.
+
+```bash
+python3 report.py --mr efa-mr-example.pcapng \
+  --server efa-server-example.pcapng --client efa-client-example.pcapng > observations.md
+python3 report.py --driver-log efadump-driver.example/capture.log > driver.md
+```
+
+The helper reads up to 4,096 events per lab capture or a single driver log of at most 1 MiB. It rejects synthetic records and prints only fixed text and aggregate counts. A driver pass requires nonempty matched pairs with complete accounting and zero reported errors or losses. A missing summary is inconclusive. Confirm Pod exits, peer integrity checks and the baseline separately.
+
+Review the draft and complete the [hardware validation form](https://github.com/changhyuni/efadump/issues/new?template=hardware_validation.md) with public versions and aggregate results. The helper does not submit an issue. Keep captures, identifiers and raw logs private.
 
 ## Troubleshooting and cleanup
 

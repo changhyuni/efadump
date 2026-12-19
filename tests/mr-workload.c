@@ -12,8 +12,10 @@
 
 int main(int argc, char **argv)
 {
-    if (argc != 3 || (strcmp(argv[1],"efa") && strcmp(argv[1],"sockets"))) {
-        fprintf(stderr,"usage: mr-workload efa|sockets DELAY_SECONDS\n");
+    if ((argc != 3 && argc != 4) || (strcmp(argv[1],"efa") && strcmp(argv[1],"sockets")) ||
+        (argc == 4 && (strcmp(argv[1],"efa") ||
+                       (strcmp(argv[3],"efa") && strcmp(argv[3],"efa-direct"))))) {
+        fprintf(stderr,"usage: mr-workload efa|sockets DELAY_SECONDS [efa|efa-direct]\n");
         return 2;
     }
     char *end;
@@ -25,19 +27,27 @@ int main(int argc, char **argv)
     const size_t sizes[] = {65536, 1048576, 4194304};
     if (!hints) return 1;
     hints->fabric_attr->prov_name = strdup(argv[1]);
+    if (argc == 4) hints->fabric_attr->name = strdup(argv[3]);
+    if (!hints->fabric_attr->prov_name || (argc == 4 && !hints->fabric_attr->name)) return 1;
     hints->ep_attr->type = FI_EP_RDM;
     hints->caps = FI_MSG;
     hints->mode = FI_CONTEXT | FI_CONTEXT2;
     hints->domain_attr->mr_mode = FI_MR_LOCAL | FI_MR_VIRT_ADDR |
                                   FI_MR_PROV_KEY | FI_MR_ALLOCATED;
     CHECK(fi_getinfo(FI_VERSION(1, 14), NULL, NULL, 0, hints, &info));
-    if (strcmp(info->fabric_attr->prov_name,argv[1])) return 3;
+    if (!info->fabric_attr->prov_name || strcmp(info->fabric_attr->prov_name, argv[1])) return 3;
+    const char *name = info->fabric_attr->name;
+    if (argc == 4 && (!name || strcmp(name, argv[3]))) {
+        fprintf(stderr, "mr-workload: requested fabric was not selected\n");
+        return 3;
+    }
     CHECK(fi_fabric(info->fabric_attr, &fabric, NULL));
     CHECK(fi_domain(fabric, info, &domain, NULL));
     void *buf = NULL;
     if (posix_memalign(&buf, 4096, sizes[2])) return 4;
     memset(buf, 1, sizes[2]);
-    printf("pid=%ld provider=%s wait=%lus calls=9\n", (long)getpid(), argv[1], delay);
+    printf("pid=%ld provider=%s wait=%lus calls=9 fabric=%s\n", (long)getpid(),
+           argv[1], delay, name && (!strcmp(name,"efa") || !strcmp(name,"efa-direct")) ? name : "other");
     fflush(stdout);
     sleep((unsigned int)delay);
     for (int i = 0; i < 9; ++i) {

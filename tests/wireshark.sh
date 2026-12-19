@@ -45,3 +45,17 @@ test "$(./bin/efadump -r "$tmp/legacy.pcap" --count 'write retry')" = 1
 grep -Fx -- '-11' "$tmp/retry"
 test "$(./bin/efadump -r examples/sockets-loopback.pcapng --count 'hook cq')" = 4
 echo 'Replay, classic pcap and pipeline passed'
+
+capture="$tmp/errors.pcapng"
+for provider in efa efa-direct sockets; do
+    for code in 10 13 15 999; do
+        printf '{"time":"2026-01-01T00:00:00Z","source":"hook","provider":"%s","pid":7,"op":"CQ_ERR","status":"error","cq_err":5,"prov_errno":%d,"synthetic":true}\n' "$provider" "$code"
+    done
+done | ./bin/efadump convert -w "$capture"
+check 12 'efadump.cq_err == 5' "${lua[@]}"
+check 2 'efadump.prov_errno == 10 && efadump.efa_status == "receiver not ready"' "${lua[@]}"
+check 2 'efadump.prov_errno == 13 && efadump.efa_status == "peer stopped responding"' "${lua[@]}"
+check 2 'efadump.prov_errno == 15 && efadump.efa_status == "peer never responded"' "${lua[@]}"
+check 0 'efadump.efa_status && (efadump.provider == "sockets" || efadump.prov_errno == 999)' "${lua[@]}"
+check 0 '_ws.malformed || _ws.lua.error' "${lua[@]}"
+echo 'EFA completion error filters passed'

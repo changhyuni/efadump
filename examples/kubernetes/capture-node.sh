@@ -29,7 +29,7 @@ echo "Selected $ns/efadump-a, container lab, host PID $pid"
 [[ "$(resolve_lab_pid)" == "$pid" ]] || exit 2
 out=$(mktemp -d "$PWD/efadump-driver.XXXXXXXX")
 echo "Private output directory: $out"
-echo 'After "tracing host pid=" appears, run python3 lab.py trigger on the workstation.'
+echo 'After "tracing host pid=" appears, export the selected CID and run python3 lab.py trigger on the workstation.'
 "${admin[@]}" "$tool" -i driver --pid "$pid" --duration 120s --mr-summary -w - \
     > "$out/driver.pcapng" 2> >(tee "$out/capture.log" >&2)
 "$tool" -r "$out/driver.pcapng" --mr-summary 'driver and mr'

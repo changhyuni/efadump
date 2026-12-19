@@ -49,6 +49,17 @@ sudo ./bin/efadump -i driver --pid "$PID" --duration 5s --mr-summary
 
 Use `-i both` to include provider calls when `doctor` finds matching symbols. Each row describes a host event. The capture excludes raw SRD packets, application data, virtual addresses and transport keys.
 
+## Check an NCCL job
+
+Read the initialization log from one workload container. On the test worker, compare port traffic during a controlled transfer.
+
+```bash
+kubectl logs -n training worker-0 -c trainer | ./bin/efadump explain nccl --json
+./bin/efadump counters --all-efa --interval 1s --samples 10
+```
+
+`efa_selected` requires both Libfabric network selection and the EFA provider in the same log context. Check initialization status separately. Port counters cover all processes on each port. See [NCCL diagnostics](docs/USAGE.md#explain-nccl-initialization) for a local example and interpretation.
+
 ## Documentation
 
 - [Usage](docs/USAGE.md) covers installation, filters, file rotation and Wireshark.

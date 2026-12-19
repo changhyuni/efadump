@@ -108,6 +108,9 @@ func eventInfo(e Event) string {
 	}
 	if e.ProvErr != 0 {
 		fmt.Fprintf(&s, " prov_errno=%d", e.ProvErr)
+		if name, _ := e.completionHint(); name != "" {
+			fmt.Fprintf(&s, " (%s)", name)
+		}
 	}
 	fmt.Fprintf(&s, " | pid=%d %s/%s", e.PID, e.Provider, e.Source)
 	if e.HMEM != "" {

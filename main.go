@@ -28,8 +28,9 @@ const usage = "efadump v" + version + " | EFA event metadata, UTC\n" + `Usage:
   efadump -i demo|hook [options] [filter]
   efadump -r FILE | -V FILELIST [options] [filter]
   efadump demo | hook | trace | read | convert [options] [filter]
+  efadump explain nccl [--json] < initialization.log
   efadump doctor [--pid HOST_PID] [--lib FILE] [--symbols DEBUG_FILE]
-  efadump counters --device DEVICE [--port 1] [--interval 1s] [--samples 10]
+  efadump counters (--device DEVICE ... | --all-efa) [--port 1] [--interval 1s] [--samples 10]
 
 Select:
   -B KiB                live ring, power of two from 4 to 262144 (4096 default)
@@ -60,7 +61,7 @@ Save:
 
 Filters (quote the expression after all options):
   Group with (), then not, and, or. Adjacent terms imply and.
-  pid tid bytes len rc call_ns call   = != < <= > >=  (1MiB, 3us)
+  pid tid bytes len rc cq_err prov_errno call_ns call   = != < <= > >=  (1MiB, 3us)
   op source provider status hmem remote tag    = !=
   write read send recv mr cq retry error driver ofi hook dmabuf incomplete
 
@@ -81,6 +82,8 @@ func run(ctx context.Context, args []string, in io.Reader, dst, log io.Writer) e
 	}
 	cmd := args[0]
 	switch cmd {
+	case "explain":
+		return explainNCCL(args[1:], in, dst, log)
 	case "help", "-h", "--help":
 		_, err := fmt.Fprint(dst, usage)
 		return err

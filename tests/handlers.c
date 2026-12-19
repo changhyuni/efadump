@@ -75,6 +75,12 @@ int main(void){
     cookie=WRITE;u_leave(&ctx);
     assert(nseen==4 && seen[3].bytes==1024 && seen[3].rc==-11);
     u_leave(&ctx);assert(stats[ORPHAN_EXIT]==1);
+    // reg can call regattr. Only the outer MR operation should reach userspace.
+    cookie=MR;ctx.dx=65536;u_enter(&ctx);
+    cookie=MR|(ATTRIBUTE<<8);ctx.dx=0;u_enter(&ctx);ctx.ax=0;u_leave(&ctx);
+    assert(nseen==4);
+    cookie=MR;u_leave(&ctx);
+    assert(nseen==5 && seen[4].op==MR && seen[4].bytes==65536 && !seen[4].rc);
     overflow=1;u_enter(&ctx);u_leave(&ctx);assert(stats[RING_OVERFLOW]==1);
     puts("native probe handlers: PASS");
     return 0;

@@ -1,4 +1,4 @@
-.TH EFADUMP 1 "December 18, 2026" "efadump" "User Commands"
+.TH EFADUMP 1 "December 19, 2026" "efadump" "User Commands"
 .SH NAME
 efadump \- trace AWS EFA call metadata or read saved event captures
 .SH SYNOPSIS
@@ -22,6 +22,15 @@ efadump \- trace AWS EFA call metadata or read saved event captures
 .B efadump doctor
 .RB [ \-\-pid
 .IR pid ]
+.br
+.B efadump explain nccl
+.RB [ \-\-json ]
+.br
+.B efadump counters
+.RB ( \-\-device
+.IR name " ... |"
+.BR \-\-all\-efa )
+.RI [ options ]
 .br
 .B efadump convert \-w
 .I file
@@ -69,12 +78,38 @@ Generate six synthetic events.
 .BR "\-r FILE" ", " "\-V LIST"
 Read efadump/1 pcapng or classic pcap, or a list of paths (one per line).
 Use \- for stdin. Events are read in file order using embedded timestamps.
+.SH DIAGNOSTICS
+.TP
+.B doctor
+Show visible devices, kernel support and available MR symbol families for
+a selected PID or library. A visible symbol alone cannot establish use.
+.TP
+.B explain nccl
+Read NCCL INFO and WARN lines from stdin. Check network and provider
+selection separately from initialization. Use one input per job or one
+process for unprefixed lines. With
+.B \-\-json
+print one record per observed stream and attempt.
+Exit status indicates parsing success. Check the finding for job diagnostics.
+.TP
+.B counters
+Repeat
+.B \-\-device
+or use
+.B \-\-all\-efa
+to discover devices bound to the EFA driver at startup.
+Use \-\-port, \-\-interval and \-\-samples to override 1, 1s and 10.
+Each row covers one port across all processes. JSON includes window_ns,
+counter deltas and any reset or missing fields.
 .SH FILTERS
 Place options before the quoted expression. Parentheses, not, and, or
 are evaluated in that order. Adjacent terms imply and. Matching is case
 insensitive. A missing value fails even an inequality comparison.
 .PP
-Use pid, tid, bytes, rc and call with =, !=, <, <=, > or >=.
+Use pid, tid, bytes, rc, cq_err, prov_errno and call with =, !=, <, <=, > or >=.
+The term cq_err alone selects completion errors. In a comparison it
+checks the libfabric error code. Zero codes are omitted. Verbose output
+explains EFA provider codes 10, 13 and 15.
 Sizes accept B, KB, MB, GB, KiB, MiB and GiB. Bare durations are nanoseconds.
 Use op, status, provider, source, tag, remote or hmem with equality or
 inequality. Short terms include write, read, send, recv, cq, mr, retry,
@@ -138,6 +173,9 @@ may extend beyond the observation window.
 .nf
 efadump \-i demo \-c 2 'write and bytes >= 1MiB'
 efadump \-r job.pcapng \-ttt 'retry or error'
+efadump \-r job.pcapng \-v 'cq_err and prov_errno = 13'
+efadump explain nccl \-\-json < init.log
+efadump counters \-\-all\-efa \-\-samples 3
 efadump \-i driver \-\-pid 4242 \-\-mr\-summary
 efadump \-i demo \-w \- | wireshark \-k \-i \-
 .fi
