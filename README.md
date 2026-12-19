@@ -51,6 +51,24 @@ Use `-i both` to include provider calls when `doctor` finds matching symbols. Ea
 
 For automation, run `./bin/efadump doctor --pid "$PID" --expect-fabric efa --json`. The [symbol check](docs/USAGE.md#check-provider-symbols) reports missing functions and exits nonzero if the selected reference set is incomplete. It does not attach probes.
 
+## Compare GPU and EFA placement
+
+Try the synthetic topology on any supported host. Omit `--demo` on a GPU worker to read the local PCI hierarchy.
+
+```bash
+./bin/efadump topology --demo --gpu 0000:1a:00.0
+```
+
+```text
+DEMO (synthetic)
+GPU_PCI       GPU_NODE  EFA   EFA_PCI       EFA_NODE  NUMA     PCIE             COMMON
+0000:1a:00.0  0         efa0  0000:1a:01.0  0         same     shared_bridge    0000:00:01.0
+0000:1a:00.0  0         efa1  0000:2b:00.0  0         same     shared_root      pci0000:00
+0000:1a:00.0  0         efa2  0000:81:01.0  unknown   unknown  different_roots  -
+```
+
+The first two adapters share NUMA node 0 with the GPU. Only `efa0` also shares a visible bridge. See [topology output](docs/USAGE.md#compare-gpu-and-efa-placement) and the [read-only Kubernetes example](https://github.com/changhyuni/efadump/tree/main/examples/kubernetes#inspect-an-existing-gpu-pod) to check a real allocation.
+
 ## Check an NCCL job
 
 Read the initialization log from one workload container. On the test worker, compare port traffic and device errors during a controlled transfer.
