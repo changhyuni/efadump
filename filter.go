@@ -115,6 +115,14 @@ func (p *parser) unary() (predicate, error) {
 	case "driver", "ofi", "hook":
 		return func(e Event) bool { return e.Source == key }, nil
 	}
+	// Keep the original bare cq_err operation shorthand.
+	if key == "cq_err" && (isComparison(p.peek()) || startsNumber(p.peek())) {
+		op := "="
+		if isComparison(p.peek()) {
+			op = p.take()
+		}
+		return numeric(key, op, p.take())
+	}
 	if validOp(strings.ToUpper(key)) {
 		v := strings.ToUpper(key)
 		return func(e Event) bool { return e.Op == v }, nil
@@ -136,12 +144,15 @@ func (p *parser) unary() (predicate, error) {
 	}
 	v := p.take()
 	switch key {
-	case "pid", "tid", "len", "bytes", "size", "rc", "call_ns", "call":
+	case "pid", "tid", "len", "bytes", "size", "rc", "prov_errno", "call_ns", "call":
 		return numeric(key, op, v)
 	case "op", "provider", "source", "status", "hmem", "remote", "tag":
 		return textField(key, op, v)
 	}
 	return nil, fmt.Errorf("unknown event filter %q", key)
+}
+func startsNumber(s string) bool {
+	return len(s) > 0 && (s[0] == '-' || s[0] == '+' || s[0] >= '0' && s[0] <= '9')
 }
 func validOp(s string) bool { return slices.Contains(opNames[1:], s) || s == "CQ" || s == "CQ_ERR" }
 func isComparison(op string) bool {
@@ -172,12 +183,22 @@ func compare(n int, op string) bool {
 // Numeric fields remain integers. Missing values never satisfy a comparison.
 func numeric(key, op, v string) (predicate, error) {
 	bad := fmt.Errorf("invalid %s value %q", key, v)
-	if key == "rc" {
+	if key == "rc" || key == "cq_err" || key == "prov_errno" {
 		n, err := strconv.ParseInt(v, 10, 32)
 		if err != nil {
 			return nil, bad
 		}
-		return func(e Event) bool { return e.RC != nil && compare(cmp.Compare(*e.RC, int32(n)), op) }, nil
+		return func(e Event) bool {
+			if key == "rc" {
+				return e.RC != nil && compare(cmp.Compare(*e.RC, int32(n)), op)
+			}
+			// efadump/1 omits zero-valued CQ fields.
+			code := e.CQErr
+			if key == "prov_errno" {
+				code = e.ProvErr
+			}
+			return e.Op == "CQ_ERR" && code != 0 && compare(cmp.Compare(code, int32(n)), op)
+		}, nil
 	}
 	var n uint64
 	var err error

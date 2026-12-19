@@ -209,3 +209,34 @@ func TestMRBoundaries(t *testing.T) {
 		t.Fatalf("%+v", s)
 	}
 }
+
+func TestCompletionFiltersAndHints(t *testing.T) {
+	const input = "libfabric:7:1750000000::efa:cq:trace_cq_readerr():1<trace> err 5 (private) prov_errno 10 (private)\n" +
+		"libfabric:7:1750000001::efa:cq:trace_cq_readerr():1<trace> err 6 (private) prov_errno 13 (private)\n" +
+		"libfabric:7:1750000002::efa:cq:trace_cq_readerr():1<trace> err 6 (private) prov_errno 15 (private)\n" +
+		"libfabric:7:1750000003::efa:cq:trace_cq_readerr():1<trace> err -5 (private) prov_errno 999 (private)\n" +
+		"libfabric:7:1750000004::efa:cq:trace_cq_readerr():1<trace> missing codes\n" +
+		"libfabric:7:1750000005::efa:cq:trace_cq_read():1<trace> len 64\n"
+	capture, _ := cli(t, []byte(input), "hook", "-w", "-")
+	for expr, n := range map[string]int{"cq_err": 5, "cq_err and prov_errno=10": 1, "cq_err 5": 1, "cq_err=-5": 1, "cq_err != 5": 3, "prov_errno>=13": 3, "cq_err 6 prov_errno<15": 1, "cq_err or cq": 6, "cq_err != 0": 4, "prov_errno 0": 0, "cq_err prov_errno 999": 1} {
+		out, _ := cli(t, []byte(capture), "-r", "-", "--count", expr)
+		if out != strconv.Itoa(n)+"\n" {
+			t.Error(expr, out)
+		}
+	}
+	for _, invalid := range []string{"cq_err =", "cq_err=NaN", "prov_errno=2147483648", "prov_errno 0xA"} {
+		if _, err := compileFilter(invalid); err == nil {
+			t.Fatal(invalid)
+		}
+	}
+	out, _ := cli(t, []byte(capture), "-r", "-", "-v")
+	for _, word := range []string{"receiver not ready", "peer stopped responding", "peer never responded", "check posted receives", "prov_errno=999"} {
+		if !strings.Contains(out, word) {
+			t.Error(word, out)
+		}
+	}
+	other, _ := cli(t, []byte(strings.ReplaceAll(input, "::efa:", "::sockets:")), "hook", "--provider", "sockets", "-v")
+	if strings.Contains(capture+out+other, "private") || strings.Contains(other, "receiver not ready") || strings.Contains(other, "peer ") {
+		t.Fatal("unexpected error text")
+	}
+}

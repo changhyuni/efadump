@@ -248,3 +248,61 @@ func TestRelocations(t *testing.T) {
 		t.Logf("%s: %d fixups", name, len(fixes))
 	}
 }
+
+func TestMRProbeFamilies(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		prefixes []string
+	}{
+		{"rdm", []string{"efa_rdm_mr_"}},
+		{"base", []string{"efa_mr_"}},
+		{"combined", []string{"efa_mr_", "efa_mr_cache_", "efa_rdm_mr_"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			so := filepath.Join(dir, "libfabric.so")
+			var src strings.Builder
+			src.WriteString("long efa_rdm_mr_reg_impl(void) { return 1; }\n")
+			want := map[string]uint64{}
+			for _, prefix := range tc.prefixes {
+				for suffix, shape := range map[string]uint64{"reg": scalar, "regv": vector, "regattr": attribute} {
+					name := prefix + suffix
+					src.WriteString("static __attribute__((used,noinline)) long " + name + "(void) { return 0; }\n")
+					want[name] = opMR | shape
+				}
+			}
+			cmd := exec.Command("cc", "-x", "c", "-shared", "-fPIC", "-Wl,--build-id", "-o", so, "-")
+			cmd.Stdin = strings.NewReader(src.String())
+			if msg, err := cmd.CombinedOutput(); err != nil {
+				t.Fatal(err, string(msg))
+			}
+			check := func(symbols string) {
+				t.Helper()
+				ps, err := probeList(so, symbols)
+				if err != nil || len(ps) != len(want) {
+					t.Fatal(ps, err)
+				}
+				for _, p := range ps {
+					if want[p.name] != p.cookie || p.offset == 0 {
+						t.Fatal(p)
+					}
+				}
+			}
+			check("")
+			out, _ := cli(t, nil, "doctor", "--lib", so)
+			if strings.Contains(out, "prefix=efa_rdm_mr_ reg=true regv=true regattr=true") != (tc.name != "base") {
+				t.Fatal(out)
+			}
+			for _, args := range [][]string{{"objcopy", "--only-keep-debug", so, so + ".debug"}, {"strip", "--strip-unneeded", so}} {
+				if err := exec.Command(args[0], args[1:]...).Run(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			out, _ = cli(t, nil, "doctor", "--lib", so)
+			if !strings.Contains(out, "matched_probes=0") || strings.Contains(out, "regattr=true") {
+				t.Fatal(out)
+			}
+			check(so + ".debug")
+		})
+	}
+}

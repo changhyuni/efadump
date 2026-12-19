@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- Detect the `efa_rdm_mr_` registration functions and report MR symbol coverage by family in `doctor`.
+- Read NCCL initialization logs with `explain nccl` to check transport selection and diagnose plugin failures.
+- Filter completion errors by `cq_err` and `prov_errno`. Display known EFA statuses in verbose output and Wireshark.
+- Compare multiple ports with repeated `--device` options or `--all-efa`. Report actual sample windows, resets and missing counters.
+- Check Kubernetes lab allocations, select an exact MR fabric and draft an aggregate hardware report locally. The optional driver trigger now requires the full `CID` from `lab.py target`.
+
+The capture schema remains `efadump/1`. Hardware validation is tracked in [issue 6](https://github.com/changhyuni/efadump/issues/6).
+
 ## 0.4.0 - 2026-12-18
 
 Experimental Linux x86-64 build. Live EFA attachment still needs a hardware test.

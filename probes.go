@@ -44,7 +44,7 @@ var driverProbes = []probe{
 // Explicit signatures only. Do not guess offsets for unknown or inlined functions.
 func providerProbes() map[string]uint64 {
 	m := make(map[string]uint64)
-	for _, prefix := range []string{"efa_mr_", "efa_mr_cache_"} {
+	for _, prefix := range mrPrefixes {
 		m[prefix+"reg"] = opMR
 		m[prefix+"regv"] = opMR | vector
 		m[prefix+"regattr"] = opMR | attribute
@@ -68,6 +68,23 @@ func providerProbes() map[string]uint64 {
 	add("efa_rdm_msg_", "tsend", opTSend)
 	add("efa_rdm_msg_", "trecv", opTRecv)
 	return m
+}
+
+// The regular and direct fabrics can populate different fi_ops_mr tables
+// in the same image. A match says nothing about which fabric is active.
+var mrPrefixes = [...]string{"efa_mr_", "efa_mr_cache_", "efa_rdm_mr_"}
+
+func reportMRProbes(out io.Writer, ps []probe) {
+	names := make(map[string]bool)
+	for _, p := range ps {
+		if p.cookie&255 == opMR {
+			names[p.name] = true
+		}
+	}
+	for _, prefix := range mrPrefixes {
+		fmt.Fprintf(out, "MR symbols prefix=%s reg=%t regv=%t regattr=%t\n",
+			prefix, names[prefix+"reg"], names[prefix+"regv"], names[prefix+"regattr"])
+	}
 }
 
 // Compare GNU build IDs before resolving separate debug symbols against a DSO.
@@ -273,6 +290,7 @@ func doctor(t target, out io.Writer) error {
 		return err
 	}
 	fmt.Fprintf(out, "OFI image=%q matched_probes=%d\n", path, len(ps))
+	reportMRProbes(out, ps)
 	if len(ps) == 0 {
 		fmt.Fprintln(out, "No supported function symbols. Use matching --symbols debuginfo or the hook command.")
 	}

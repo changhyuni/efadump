@@ -1,0 +1,103 @@
+// SPDX-License-Identifier: BSD-2-Clause
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"flag"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+func testPort(t *testing.T, root, name, driver string) string {
+	t.Helper()
+	dir := filepath.Join(root, name, "ports", "1", "hw_counters")
+	for _, p := range []string{dir, filepath.Join(root, name, "device")} {
+		if err := os.MkdirAll(p, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink("../../drivers/"+driver, filepath.Join(root, name, "device", "driver")); err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range metrics {
+		if err := os.WriteFile(filepath.Join(dir, m), []byte("100\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+func TestMultiPortCounters(t *testing.T) {
+	root := t.TempDir()
+	testPort(t, root, "dev1", "efa")
+	testPort(t, root, "dev2", "efa")
+	testPort(t, root, "dev3", "other")
+	for _, args := range [][]string{{"--device", "dev1", "--device", "dev2"}, {"--all-efa"}} {
+		fs := flag.NewFlagSet("counters", flag.ContinueOnError)
+		var cfg counterConfig
+		cfg.flags(fs)
+		if err := fs.Parse(args); err != nil {
+			t.Fatal(err)
+		}
+		cfg.samples, cfg.interval = 2, time.Millisecond
+		var dst bytes.Buffer
+		if err := sampleCounters(context.Background(), root, cfg, &output{dst: &dst, json: true}); err != nil {
+			t.Fatal(err)
+		}
+		dec := json.NewDecoder(&dst)
+		for _, dev := range []string{"dev1", "dev2", "dev1", "dev2"} {
+			var r counterRow
+			if err := dec.Decode(&r); err != nil || r.Device != dev || r.Scope != "port" || len(r.Delta) != 22 || r.WindowNS <= 0 {
+				t.Fatal(err, r)
+			}
+		}
+		if dec.More() {
+			t.Fatal("unexpected counter data")
+		}
+	}
+	for _, args := range [][]string{{"counters"}, {"counters", "--device", "x", "--all-efa"}, {"counters", "--device", "x", "--device", "x"}} {
+		if run(context.Background(), args, nil, &bytes.Buffer{}, &bytes.Buffer{}) == nil {
+			t.Fatal(args)
+		}
+	}
+}
+func TestCounterDiscontinuity(t *testing.T) {
+	dir := testPort(t, t.TempDir(), "dev", "efa")
+	w := counterWindow{device: "dev", dir: dir, port: 1}
+	if _, err := w.sample(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(dir, "tx_pkts")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "rx_pkts"), []byte("1"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	row, err := w.sample()
+	if err != nil || !slices.Equal(row.Reset, []string{"rx_pkts"}) || !slices.Equal(row.Missing, []string{"tx_pkts"}) || len(row.Delta) != 20 {
+		t.Fatal(row, err)
+	}
+	var buf bytes.Buffer
+	if err := row.write(&output{dst: &buf}); err != nil || !strings.Contains(buf.String(), "reset=rx_pkts missing=tx_pkts") {
+		t.Fatal(buf.String(), err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "tx_pkts"), []byte("250"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	row, err = w.sample()
+	if _, ok := row.Delta["tx_pkts"]; ok || err != nil {
+		t.Fatal(row, err)
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.sample(); err == nil || !strings.Contains(err.Error(), "dev/1") {
+		t.Fatal(err)
+	}
+}
