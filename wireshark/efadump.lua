@@ -2,6 +2,12 @@
 -- Optional postdissector. Keeps Wireshark's built-in JSON and Exported PDU trees.
 -- Does not replace an existing DLT decoder or register a network port.
 local proto = Proto("efadump", "efadump event")
+-- Keep the numeric code available for all providers and unknown statuses.
+local efa_status = {
+    [10] = "receiver not ready",
+    [13] = "peer stopped responding",
+    [15] = "peer never responded"
+}
 local fields = {
     op        = ProtoField.string("efadump.op", "Operation"),
     status    = ProtoField.string("efadump.status", "Result"),
@@ -19,6 +25,7 @@ local fields = {
     synthetic = ProtoField.bool("efadump.synthetic", "Synthetic example"),
     incomplete= ProtoField.bool("efadump.incomplete", "Incomplete metadata"),
     cq_err    = ProtoField.int32("efadump.cq_err", "CQ error", base.DEC),
+    efa_status= ProtoField.string("efadump.efa_status", "EFA completion status"),
     prov_errno= ProtoField.int32("efadump.prov_errno", "Provider error", base.DEC)
 }
 proto.fields = fields
@@ -66,6 +73,12 @@ function proto.dissector(tvb,pinfo,tree)
             local x = tonumber(v)
             if x and x>=-2147483648 and x<=2147483647 and (x>=0 or (key~="pid" and key~="tid")) then t:add(fields[key],x) end
         end
+    end
+    local provider = word("provider")
+    if op=="CQ_ERR" and (provider=="efa" or provider=="efa-direct") then
+        local code = number("prov_errno")
+        local name = code and efa_status[tonumber(code)]
+        if name then t:add(fields.efa_status, name):set_generated() end
     end
     for _,key in ipairs({"bytes","call_ns"}) do
         local v = number(key)
