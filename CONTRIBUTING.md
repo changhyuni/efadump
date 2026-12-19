@@ -2,6 +2,15 @@
 
 Use the demo or an isolated libfabric sockets workload for most changes. Both work without an AWS account.
 
+Review the [roadmap](ROADMAP.md) and [code of conduct](CODE_OF_CONDUCT.md) before getting started.
+
+## Choose a contribution
+
+- Fix a typo or add a small regression test directly in a pull request.
+- For a new probe, change to capture fields, increase in privileges or breaking change, discuss the design in a feature request first. Explain the problem, alternatives, compatibility impact and test plan. Summarize the decision and its rationale in the issue so future contributors can find it.
+- To help validate EFA support, run the [Kubernetes example](https://github.com/changhyuni/efadump/tree/main/examples/kubernetes) or the [host test](docs/VALIDATION.md#efa-hardware-test-plan). Choose **Hardware validation** when opening an issue. Share version numbers and aggregate results only.
+- Report suspected vulnerabilities privately using the [security policy](SECURITY.md).
+
 ## Open a pull request
 
 1. Check [issues](https://github.com/changhyuni/efadump/issues) and [pull requests](https://github.com/changhyuni/efadump/pulls) for related work. For a new probe, describe the data source and privacy implications.
@@ -26,6 +35,8 @@ make dist
 
 ## Review
 
+Anyone can review a change, reproduce a result or identify a missing test. The maintainer decides whether the change fits the project and can be released safely. Review correctness first, then check compatibility and release impact.
+
 | Area | Check |
 | --- | --- |
 | Probes | Verify PID scope, symbol coverage, missing metadata and loss counters. |
@@ -34,10 +45,34 @@ make dist
 | Compatibility | Check existing commands, fixtures, JSON fields and the Wireshark plugin. Document schema changes. |
 | Automation | Review workflow permissions, pinned actions and build scripts before approving a run. |
 
-The [CI workflow](https://github.com/changhyuni/efadump/actions/workflows/ci.yml) runs read-only checks when a PR opens or changes. **Required checks** succeeds when the build and libfabric jobs pass. Repository owners can enforce this status in the branch ruleset for `main`.
+The [CI workflow](https://github.com/changhyuni/efadump/actions/workflows/ci.yml) runs read-only checks when a PR opens or changes. **Required checks** succeeds when the build and libfabric jobs pass. Wait for that result before merging into `main`.
 
 Reproduce the reported behavior, resolve review comments and check the latest commit before merging. Verify CI on `main` after the merge. Follow the [release process](docs/RELEASING.md) for versioned builds.
 
-Dependabot checks Go modules and GitHub Actions monthly. Review upstream changes and permissions before merging updates.
+## Maintainer workflow
+
+The [maintainer](MAINTAINERS.md) handles triage, merging and releases. Follow the [decision process](GOVERNANCE.md#decisions) and keep the rationale on the issue or PR.
+
+| When | Action |
+| --- | --- |
+| Weekly | Start with the oldest untriaged reports. Reproduce bugs, link duplicates and leave a concrete next step. Use `good first issue` for scoped work with a testable outcome. |
+| Before merging | Check the latest diff, test evidence, compatibility and release note. Confirm **Required checks** passed on that revision. Keep untested paths explicit. |
+| Monthly | Review Dependabot updates, stale examples and missing hardware evidence. Check action permissions and changes to the minimum Go version in `go.mod`. |
+| Before publishing | Review unresolved blockers, verify the draft assets and record the exact scope of any hardware claims in the [release notes](docs/RELEASING.md). |
+
+For a Go version increase, explain why it is needed and check the proposed minimum toolchain. Update the README, usage guide and Kubernetes example together. A successful build on the latest Go release only establishes that version's result.
+
+### Triage labels
+
+| Question | Labels |
+| --- | --- |
+| What changed? | `kind/bug`, `kind/feature`, `kind/docs` |
+| Which components are affected? | `area/ebpf`, `area/cli`, `area/wireshark`, `area/kubernetes` |
+| How urgent is it? | `priority/critical` for a blocker, `priority/important` for a candidate for the next release, `priority/backlog` for accepted work without a target |
+| What is missing? | `needs-efa` for a hardware test, `needs-review` for a review |
+
+Keep a reproducible hardware issue open while it awaits a test host. Add `needs-efa` and `help wanted` and describe the missing evidence. When results arrive, remove the waiting label and link the issue from the [validation record](docs/VALIDATION.md). Identify the version and configuration tested.
+
+## License
 
 Contributions follow the [project license](LICENSE). The BPF sources retain the alternatives in their SPDX declarations.

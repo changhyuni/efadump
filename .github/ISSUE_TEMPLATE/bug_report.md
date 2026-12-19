@@ -2,7 +2,7 @@
 name: Bug report
 about: Report a capture, build, Wireshark or trace problem with a minimal reproducer.
 title: ""
-labels: ""
+labels: "kind/bug"
 assignees: ""
 ---
 

@@ -16,3 +16,10 @@
 <!-- Which of driver, provider, hook, file reader, Wireshark and packaging change?
 Does this affect overhead, permissions, schema compatibility or file handling?
 State explicitly whether a real EFA host was tested. -->
+
+<!-- For dependency changes, check go.mod, toolchain requirements and workflow permissions. -->
+
+## Release note
+
+<!-- Write one sentence describing the user-visible change and any required action.
+Use "None" for internal changes. Maintainers collect these notes in CHANGELOG.md. -->
