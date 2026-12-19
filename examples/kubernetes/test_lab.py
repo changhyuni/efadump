@@ -218,3 +218,29 @@ class TraceTests(unittest.TestCase):
             self.assertEqual(report.driver_result(lines)[0], want)
         with self.assertRaises(SystemExit):
             report.driver_result(log + log)
+
+    def test_driver_exit_evidence(self):
+        summary = [
+            "tracing host pid=123456 layer=driver duration=2m0s UTC",
+            "ring_dropped=0 map_failures=0 orphan_exits=0 bad_metadata=0 stale_calls=0",
+            "mr_registered=1 mr_paired=1 mr_unpaired=0 mr_unmatched_close=0 "
+            "mr_untagged=0 mr_ambiguous=0 mr_overflow=0",
+            "events=2 shown=2 retry=0 errors=0 incomplete=0",
+        ]
+        self.assertIn("Legacy summary", report.driver_result(summary)[1])
+        result, text = report.driver_result(summary + ["efadump: private file write failed"])
+        self.assertEqual(result, "Fail")
+        self.assertNotIn("private", text)
+        partial = summary[:-1] + [summary[-1].replace("shown=2", "shown=1")]
+        self.assertEqual(report.driver_result(partial)[0], "Inconclusive")
+        wrapped = ["lab_driver=1"] + summary
+        for extra, expected in [
+            ([], "Inconclusive"),
+            (["capture_exit=1"], "Fail"),
+            (["capture_exit=0"], "Inconclusive"),
+            (["capture_exit=0", "replay_exit=1 replay_events=2"], "Fail"),
+            (["capture_exit=0", "replay_exit=0 replay_events=1"], "Inconclusive"),
+            (["capture_exit=0", "replay_exit=0 replay_events=2"], "Pass"),
+        ]:
+            with self.subTest(extra=extra):
+                self.assertEqual(report.driver_result(wrapped + extra)[0], expected)

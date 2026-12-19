@@ -120,7 +120,13 @@ Both peers run `fi_pingpong -p efa -e rdm -I 16 -S 4096 -c`. The client also rec
 
 Open `efa-server-*.pcapng` and `efa-client-*.pcapng` in Wireshark. With the [Lua plugin](../../wireshark/efadump.lua) loaded, filter for `efadump.op == "SEND" && efadump.bytes == 4096`. Extra posted receives and short control messages are normal. Keep captures private and avoid saving raw libfabric logs.
 
-For independent evidence, compare [EFA port counters](../../docs/USAGE.md#inspect-port-counters) before and during the run. The port includes other processes. Test NCCL and GPUDirect RDMA separately with your own GPU workload.
+On the worker, compare [port traffic and device errors](../../docs/USAGE.md#inspect-port-counters) during a quiet window and during the same transfer.
+
+```bash
+./bin/efadump counters --all-efa --scope both --interval 1s --samples 10 --json
+```
+
+Check device rows for changes in `reg_mr_err`, `create_qp_err` and `create_cq_err`. Use `--scope port` if the worker exposes only port counters. These measurements include other workloads on the device. Test NCCL and GPUDirect RDMA separately with your own GPU workload.
 
 ## 6. Optional driver test
 
@@ -142,6 +148,8 @@ The worker checks the container identity and cgroup before using its host PID. T
 
 On the worker, inspect `efadump-driver.*/driver.pcapng` and `capture.log`. Look for successful `MR_REG` and `MR_DEREG` events with a matching tag and zero loss counters. Provider caching and internal buffers can change the count. An empty trace is inconclusive.
 
+The wrapper records `lab_driver=1` before starting. After a successful capture it reopens the file and counts driver MR events with the synthetic flag clear. Check `capture_exit=0`, `replay_exit=0` and `replay_events` against the live `events` and `shown` totals. Keep the complete log from a single run.
+
 ## 7. Draft a hardware report
 
 Run the helper locally on an approved Linux x86-64 machine with `bin/efadump` built. Replace each example filename with one specific output from the lab. Supply any subset of tests, keeping server and client captures together. You can run the driver command separately on the worker to keep the log there.
@@ -152,7 +160,15 @@ python3 report.py --mr efa-mr-example.pcapng \
 python3 report.py --driver-log efadump-driver.example/capture.log > driver.md
 ```
 
-The helper reads up to 4,096 events per lab capture or a single driver log of at most 1 MiB. It rejects synthetic records and prints only fixed text and aggregate counts. A driver pass requires nonempty matched pairs with complete accounting and zero reported errors or losses. A missing summary is inconclusive. Confirm Pod exits, peer integrity checks and the baseline separately.
+The helper reads up to 4,096 events per hook capture or a single driver log of at most 1 MiB. It rejects synthetic hook records and prints only fixed text and aggregate counts.
+
+| Driver result | Evidence |
+| --- | --- |
+| Pass | At least one matched pair, complete accounting, equal event totals, zero losses or errors and successful capture and replay. |
+| Fail | A CLI error, a nonzero capture or replay exit, or a reported loss, error, retry or incomplete event. |
+| Inconclusive | Missing summaries, interrupted exit records, empty traces, mismatched totals or unresolved pairs. |
+
+Legacy logs lack exit records. Their verdict covers only the summary and is labeled accordingly. Verify both exits independently or repeat the run with the current wrapper. Confirm Pod exits, peer integrity checks and the baseline separately.
 
 Review the draft and complete the [hardware validation form](https://github.com/changhyuni/efadump/issues/new?template=hardware_validation.md) with public versions and aggregate results. The helper does not submit an issue. Keep captures, identifiers and raw logs private.
 

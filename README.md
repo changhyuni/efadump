@@ -49,16 +49,18 @@ sudo ./bin/efadump -i driver --pid "$PID" --duration 5s --mr-summary
 
 Use `-i both` to include provider calls when `doctor` finds matching symbols. Each row describes a host event. The capture excludes raw SRD packets, application data, virtual addresses and transport keys.
 
+For automation, run `./bin/efadump doctor --pid "$PID" --expect-fabric efa --json`. The [symbol check](docs/USAGE.md#check-provider-symbols) reports missing functions and exits nonzero if the selected reference set is incomplete. It does not attach probes.
+
 ## Check an NCCL job
 
-Read the initialization log from one workload container. On the test worker, compare port traffic during a controlled transfer.
+Read the initialization log from one workload container. On the test worker, compare port traffic and device errors during a controlled transfer.
 
 ```bash
 kubectl logs -n training worker-0 -c trainer | ./bin/efadump explain nccl --json
-./bin/efadump counters --all-efa --interval 1s --samples 10
+./bin/efadump counters --all-efa --scope both --interval 1s --samples 10
 ```
 
-`efa_selected` requires both Libfabric network selection and the EFA provider in the same log context. Check initialization status separately. Port counters cover all processes on each port. See [NCCL diagnostics](docs/USAGE.md#explain-nccl-initialization) for a local example and interpretation.
+`efa_selected` requires both Libfabric network selection and the EFA provider in the same initialization attempt. Check initialization status separately. [Counter deltas](docs/USAGE.md#inspect-port-counters) include other workloads. Omit `--scope both` for port-only sampling. See [NCCL diagnostics](docs/USAGE.md#explain-nccl-initialization) for a local example and interpretation.
 
 ## Documentation
 
