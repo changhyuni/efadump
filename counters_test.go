@@ -25,7 +25,7 @@ func testPort(t *testing.T, root, name, driver string) string {
 	if err := os.Symlink("../../drivers/"+driver, filepath.Join(root, name, "device", "driver")); err != nil {
 		t.Fatal(err)
 	}
-	for _, m := range metrics {
+	for _, m := range portMetrics {
 		if err := os.WriteFile(filepath.Join(dir, m), []byte("100\n"), 0600); err != nil {
 			t.Fatal(err)
 		}
@@ -99,5 +99,102 @@ func TestCounterDiscontinuity(t *testing.T) {
 	}
 	if _, err := w.sample(); err == nil || !strings.Contains(err.Error(), "dev/1") {
 		t.Fatal(err)
+	}
+}
+
+func TestCounterScopes(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"dev1", "dev2"} {
+		testPort(t, root, name, "efa")
+		dir := filepath.Join(root, name, "hw_counters")
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		for _, key := range append(slices.Clone(deviceMetrics), "tx_bytes", "lifespan") {
+			if err := os.WriteFile(filepath.Join(dir, key), []byte("0\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	cfg := counterConfig{allEFA: true, port: 1, interval: time.Millisecond, samples: 1}
+	for _, mode := range []string{"device", "both"} {
+		cfg.scope = mode
+		var dst bytes.Buffer
+		if err := sampleCounters(context.Background(), root, cfg, &output{dst: &dst, json: true}); err != nil {
+			t.Fatal(err)
+		}
+		perDevice := map[string]int{}
+		for _, raw := range bytes.Split(bytes.TrimSpace(dst.Bytes()), []byte("\n")) {
+			var row counterRow
+			if err := json.Unmarshal(raw, &row); err != nil {
+				t.Fatal(err)
+			}
+			perDevice[row.Device+"/"+row.Scope]++
+			switch row.Scope {
+			case "port":
+				if mode != "both" || row.Port != 1 || len(row.Delta) != 22 {
+					t.Fatal(row)
+				}
+			case "device":
+				if len(row.Delta) != 14 || bytes.Contains(raw, []byte(`"port":`)) || row.LifespanMS == nil || *row.LifespanMS != 0 || row.MayBeCached {
+					t.Fatal(row)
+				}
+			default:
+				t.Fatal(row)
+			}
+		}
+		for _, dev := range []string{"dev1", "dev2"} {
+			if perDevice[dev+"/device"] != 1 || mode == "both" && perDevice[dev+"/port"] != 1 {
+				t.Fatal(perDevice)
+			}
+		}
+	}
+	if err := os.RemoveAll(filepath.Join(root, "dev2", "hw_counters")); err != nil {
+		t.Fatal(err)
+	}
+	var dst bytes.Buffer
+	if err := sampleCounters(context.Background(), root, cfg, &output{dst: &dst}); err == nil || dst.Len() != 0 {
+		t.Fatal("missing device scope produced a partial sweep")
+	}
+	for _, args := range [][]string{{"--scope", "other"}, {"--scope", "device", "--port", "1"}} {
+		err := run(context.Background(), append([]string{"counters", "--device", "dev1"}, args...), nil, &dst, &dst)
+		if err == nil || !strings.Contains(err.Error(), "scope") {
+			t.Fatal(args, err)
+		}
+	}
+}
+
+func TestDeviceCounterQuality(t *testing.T) {
+	dir := t.TempDir()
+	store := func(name, value string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(value), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w := counterWindow{device: "efa0", dir: dir}
+	store("reg_mr_err", "4")
+	store("create_cq_err", "1")
+	store("create_qp_err", "3")
+	store("lifespan", "10000")
+	if _, err := w.sample(); err != nil {
+		t.Fatal(err)
+	}
+	store("reg_mr_err", "7")
+	store("create_cq_err", "0")
+	if err := os.Remove(filepath.Join(dir, "create_qp_err")); err != nil {
+		t.Fatal(err)
+	}
+	row, err := w.sample()
+	if err != nil || !row.MayBeCached || row.Scope != "device" || row.Delta["reg_mr_err"] != 3 || len(row.Delta) != 1 || !slices.Equal(row.Reset, []string{"create_cq_err"}) || !slices.Equal(row.Missing, []string{"create_qp_err"}) {
+		t.Fatal(row, err)
+	}
+	var dst bytes.Buffer
+	if err := row.write(&output{dst: &dst}); err != nil || !strings.Contains(dst.String(), "device=efa0 ") || !strings.Contains(dst.String(), "may_be_cached=true lifespan_ms=10000 reg_mr_err=+3") {
+		t.Fatal(dst.String(), err)
+	}
+	store("reg_mr_err", "unavailable")
+	if _, err := w.sample(); err == nil {
+		t.Fatal("accepted a malformed device counter")
 	}
 }

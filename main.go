@@ -30,7 +30,9 @@ const usage = "efadump v" + version + " | EFA event metadata, UTC\n" + `Usage:
   efadump demo | hook | trace | read | convert [options] [filter]
   efadump explain nccl [--json] < initialization.log
   efadump doctor [--pid HOST_PID] [--lib FILE] [--symbols DEBUG_FILE]
-  efadump counters (--device DEVICE ... | --all-efa) [--port 1] [--interval 1s] [--samples 10]
+                 [--expect-fabric efa|efa-direct] [--json]
+  efadump counters (--device DEVICE ... | --all-efa) [--scope port|device|both]
+                   [--port 1] [--interval 1s] [--samples 10] [--json]
 
 Select:
   -B KiB                live ring, power of two from 4 to 262144 (4096 default)
@@ -157,10 +159,13 @@ func inspect(ctx context.Context, cmd string, args []string, dst, log io.Writer)
 	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 	fs.SetOutput(log)
 	var t target
+	var expect string
 	var cfg counterConfig
 	o := &output{dst: dst}
 	if cmd == "doctor" {
 		targetFlags(fs, &t)
+		fs.StringVar(&expect, "expect-fabric", "", "require a complete efa or efa-direct reference symbol family")
+		fs.BoolVar(&o.json, "json", false, "print one JSON diagnostic report")
 	} else {
 		cfg.flags(fs)
 		fs.BoolVar(&o.json, "json", false, "print JSON Lines")
@@ -178,7 +183,14 @@ func inspect(ctx context.Context, cmd string, args []string, dst, log io.Writer)
 		return errors.New("invalid PID")
 	}
 	if cmd == "doctor" {
-		return doctor(t, dst)
+		return doctor(t, expect, o.json, dst)
+	}
+	if cfg.scope == "device" {
+		var portSet bool
+		fs.Visit(func(f *flag.Flag) { portSet = portSet || f.Name == "port" })
+		if portSet {
+			return errors.New("--port requires --scope port or both")
+		}
 	}
 	return counters(ctx, cfg, o)
 }

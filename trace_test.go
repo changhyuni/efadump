@@ -108,17 +108,17 @@ func TestCLI(t *testing.T) {
 }
 func TestCounters(t *testing.T) {
 	dir := t.TempDir()
-	if _, err := snapshot(dir); err == nil {
+	if _, err := snapshot(dir, portMetrics); err == nil {
 		t.Fatal("empty directory")
 	}
 	if err := os.WriteFile(filepath.Join(dir, "retrans_pkts"), []byte("4\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	s, err := snapshot(dir)
+	s, err := snapshot(dir, portMetrics)
 	if err != nil || s["retrans_pkts"] != 4 {
 		t.Fatal(s, err)
 	}
-	d, r := delta(map[string]uint64{"rx_bytes": 10, "rx_drops": 12}, map[string]uint64{"rx_bytes": 110, "rx_drops": 1, "send_wrs": 8})
+	d, r := delta(map[string]uint64{"rx_bytes": 10, "rx_drops": 12}, map[string]uint64{"rx_bytes": 110, "rx_drops": 1, "send_wrs": 8}, portMetrics)
 	if len(d) != 1 || d["rx_bytes"] != 100 || len(r) != 1 || r[0] != "rx_drops" {
 		t.Fatal(d, r)
 	}
@@ -255,8 +255,9 @@ func TestMRProbeFamilies(t *testing.T) {
 		prefixes []string
 	}{
 		{"rdm", []string{"efa_rdm_mr_"}},
+		{"proto", []string{"efa_proto_mr_"}},
 		{"base", []string{"efa_mr_"}},
-		{"combined", []string{"efa_mr_", "efa_mr_cache_", "efa_rdm_mr_"}},
+		{"combined", []string{"efa_mr_", "efa_mr_cache_", "efa_rdm_mr_", "efa_proto_mr_"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -290,8 +291,10 @@ func TestMRProbeFamilies(t *testing.T) {
 			}
 			check("")
 			out, _ := cli(t, nil, "doctor", "--lib", so)
-			if strings.Contains(out, "prefix=efa_rdm_mr_ reg=true regv=true regattr=true") != (tc.name != "base") {
-				t.Fatal(out)
+			for _, prefix := range mrPrefixes {
+				if strings.Contains(out, "prefix="+prefix+" reg=true regv=true regattr=true") != (want[prefix+"reg"] != 0) {
+					t.Fatal(out)
+				}
 			}
 			for _, args := range [][]string{{"objcopy", "--only-keep-debug", so, so + ".debug"}, {"strip", "--strip-unneeded", so}} {
 				if err := exec.Command(args[0], args[1:]...).Run(); err != nil {
@@ -304,5 +307,23 @@ func TestMRProbeFamilies(t *testing.T) {
 			}
 			check(so + ".debug")
 		})
+	}
+}
+
+func TestProtocolProbeShapes(t *testing.T) {
+	probes := providerProbes()
+	count := 0
+	for name, shape := range probes {
+		if !strings.HasPrefix(name, "efa_proto_") {
+			continue
+		}
+		count++
+		legacy := "efa_rdm_" + strings.TrimPrefix(name, "efa_proto_")
+		if old, ok := probes[legacy]; !ok || old != shape {
+			t.Fatalf("%s and %s must use the same operation and argument layout", name, legacy)
+		}
+	}
+	if count != 24 {
+		t.Fatalf("found %d protocol symbols, expected 3 MR, 14 message and 7 RMA", count)
 	}
 }

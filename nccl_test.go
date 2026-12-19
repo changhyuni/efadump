@@ -85,6 +85,30 @@ func TestNCCLSelectionBeforeCommunicator(t *testing.T) {
 	}
 }
 
+func TestNCCLCommunicatorMarkers(t *testing.T) {
+	const detail = " comm 0xbeef rank 0 nranks 2 cudaDev 0 nvmlDev 0 busId 0 commId 0xfeed - Init "
+	for _, api := range []string{"ncclCommInitRank", "ncclCommInitRankConfig", "ncclCommInitRankScalable", "ncclCommInitAll", "ncclCommSplit", "ncclCommShrink", "ncclCommGrow"} {
+		init := "NCCL INFO [Rank 0] " + api + detail + "START\nNCCL INFO " + api + detail + "COMPLETE\n"
+		for _, second := range []string{network, selection + network, "NCCL INFO Using network Socket\n"} {
+			input := selection + network + init + second + init
+			rows, err := ncclReports(strings.NewReader(input))
+			if err != nil || len(rows) != 2 || rows[0].Finding != "efa_selected" || rows[0].Initialization != "complete" ||
+				rows[1].Attempt != 2 || rows[1].Initialization != "complete" || rows[1].Stream != rows[0].Stream {
+				t.Fatalf("%s: expected two completed attempts, got %v %v", api, rows, err)
+			}
+			if second == network && (rows[1].Network != "libfabric" || rows[1].Provider != "unknown" || rows[1].Finding != "insufficient_evidence") ||
+				second == selection+network && rows[1].Finding != "efa_selected" ||
+				strings.Contains(second, "Socket") && rows[1].Finding != "socket_selected" {
+				t.Errorf("%s: incorrect second selection %+v", api, rows[1])
+			}
+		}
+	}
+	out, _ := cli(t, []byte(selection+network+"NCCL INFO unrelated comm 0xbeef - Init COMPLETE\n"), "explain", "nccl")
+	if !strings.Contains(out, "init=unknown") || strings.Contains(out, "beef") {
+		t.Fatal(out)
+	}
+}
+
 func TestNCCLRejectsInvalidInput(t *testing.T) {
 	for _, in := range []string{"", "unrelated confidential data", network + strings.Repeat("x", 1<<20+1), strings.Repeat("NCCL INFO NET/OFI Initializing aws-ofi-nccl\n", 1025)} {
 		var out, log bytes.Buffer

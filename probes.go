@@ -57,22 +57,24 @@ func providerProbes() map[string]uint64 {
 			m[prefix+name+"data"] = op
 		}
 	}
-	for _, prefix := range []string{"efa_rdm_rma_", "efa_rma_"} {
+	for _, prefix := range []string{"efa_rdm_rma_", "efa_proto_rma_", "efa_rma_"} {
 		add(prefix, "write", opWrite)
 		add(prefix, "read", opRead)
 	}
-	for _, prefix := range []string{"efa_rdm_msg_", "efa_ep_"} {
+	for _, prefix := range []string{"efa_rdm_msg_", "efa_proto_msg_", "efa_ep_"} {
 		add(prefix, "send", opSend)
 		add(prefix, "recv", opRecv)
 	}
-	add("efa_rdm_msg_", "tsend", opTSend)
-	add("efa_rdm_msg_", "trecv", opTRecv)
+	for _, prefix := range []string{"efa_rdm_msg_", "efa_proto_msg_"} {
+		add(prefix, "tsend", opTSend)
+		add(prefix, "trecv", opTRecv)
+	}
 	return m
 }
 
 // The regular and direct fabrics can populate different fi_ops_mr tables
 // in the same image. A match says nothing about which fabric is active.
-var mrPrefixes = [...]string{"efa_mr_", "efa_mr_cache_", "efa_rdm_mr_"}
+var mrPrefixes = [...]string{"efa_mr_", "efa_mr_cache_", "efa_rdm_mr_", "efa_proto_mr_"}
 
 func reportMRProbes(out io.Writer, ps []probe) {
 	names := make(map[string]bool)
@@ -233,69 +235,4 @@ func checkPID(pid int) error {
 		}
 	}
 	return errors.New("use the host thread group leader PID, not a worker TID")
-}
-func doctor(t target, out io.Writer) error {
-	if t.pid != 0 {
-		if err := checkPID(t.pid); err != nil {
-			return err
-		}
-	}
-	for _, path := range []string{"/sys/kernel/btf/vmlinux", "/sys/module/efa", "/sys/class/infiniband"} {
-		_, err := os.Stat(path)
-		fmt.Fprintf(out, "%s present=%t\n", path, err == nil)
-	}
-	devs, _ := filepath.Glob("/sys/class/infiniband/*/ports/*/hw_counters")
-	for _, d := range devs {
-		fmt.Fprintln(out, "counter directory", d)
-	}
-	if f, err := os.Open("/proc/kallsyms"); err == nil {
-		defer f.Close()
-		found := map[string]bool{}
-		scanner := bufio.NewScanner(f)
-		for scanner.Scan() {
-			if !strings.Contains(scanner.Text(), " efa_") {
-				continue
-			}
-			fields := strings.Fields(scanner.Text())
-			if len(fields) >= 3 {
-				found[fields[2]] = true
-			}
-		}
-		for _, p := range driverProbes {
-			fmt.Fprintf(out, "%s listed=%t\n", p.name, found[p.name])
-		}
-	} else {
-		fmt.Fprintln(out, "kernel symbol listing unavailable")
-	}
-	path := t.lib
-	if t.pid != 0 {
-		var err error
-		path, err = mappedLibrary(t.pid, t.lib)
-		if err != nil {
-			fmt.Fprintln(out, "OFI:", err)
-			if t.lib != "" || t.symbols != "" {
-				return err
-			}
-			return nil
-		}
-	}
-	if path == "" {
-		if t.symbols != "" {
-			return errors.New("--symbols also needs --lib or --pid")
-		}
-		return nil
-	}
-	ps, err := probeList(path, t.symbols)
-	if err != nil {
-		return err
-	}
-	fmt.Fprintf(out, "OFI image=%q matched_probes=%d\n", path, len(ps))
-	reportMRProbes(out, ps)
-	if len(ps) == 0 {
-		fmt.Fprintln(out, "No supported function symbols. Use matching --symbols debuginfo or the hook command.")
-	}
-	for _, p := range ps {
-		fmt.Fprintln(out, " ", p.name)
-	}
-	return nil
 }

@@ -18,10 +18,11 @@ const ncclUsage = "Usage: efadump explain nccl [--json] < initialization.log\n"
 // NCCL's bracketed CUDA device is local to the process. Never use it as a
 // global rank or combine evidence across hosts with a shared local device.
 var (
-	ncclPrefix   = regexp.MustCompile(`(?:^|\s)(\S{1,255}:[0-9]{1,10}):[0-9]{1,10}\s+\[(-?[0-9]{1,5})\](?:\s|$)`)
-	ncclProvider = regexp.MustCompile(`^net/ofi selected provider is ([a-z0-9_;+-]+)(?:, fabric is ([a-z0-9_-]+))?(?: \(found ([0-9]{1,6}) nics?\))?\.?$`)
-	ncclNetwork  = regexp.MustCompile(`^using network ([a-z0-9_-]+)(?:/v[0-9]+)?$`)
-	ncclGDR      = regexp.MustCompile(`\bvia net/libfabric/\S*/gdrdma\b`)
+	ncclInitPrefix = regexp.MustCompile(`^(?:\[rank [0-9]+\] )?ncclcomm(?:initrank(?:config|scalable)?|initall|split|shrink|grow) comm `)
+	ncclPrefix     = regexp.MustCompile(`(?:^|\s)(\S{1,255}:[0-9]{1,10}):[0-9]{1,10}\s+\[(-?[0-9]{1,5})\](?:\s|$)`)
+	ncclProvider   = regexp.MustCompile(`^net/ofi selected provider is ([a-z0-9_;+-]+)(?:, fabric is ([a-z0-9_-]+))?(?: \(found ([0-9]{1,6}) nics?\))?\.?$`)
+	ncclNetwork    = regexp.MustCompile(`^using network ([a-z0-9_-]+)(?:/v[0-9]+)?$`)
+	ncclGDR        = regexp.MustCompile(`\bvia net/libfabric/\S*/gdrdma\b`)
 )
 
 type ncclReport struct {
@@ -129,7 +130,12 @@ func (r *ncclReport) conclude() {
 	}
 }
 
-func (r *ncclReport) newAttempt(pluginStart, commStart bool) bool {
+func (r *ncclReport) newAttempt(pluginStart, commStart bool, msg string) bool {
+	// A later communicator may select its network before Init START.
+	// Keep its evidence out of the previously completed attempt.
+	if r.Initialization == "complete" && (ncclNetwork.MatchString(msg) || ncclProvider.MatchString(msg)) {
+		return true
+	}
 	if !pluginStart && !commStart {
 		return false
 	}
@@ -160,6 +166,10 @@ func ncclReports(in io.Reader) ([]*ncclReport, error) {
 			continue
 		}
 		msg = strings.ToLower(strings.TrimSpace(msg))
+		info := level == "INFO"
+		if info && (strings.HasSuffix(msg, "- init start") || strings.HasSuffix(msg, "- init complete")) {
+			msg = ncclInitPrefix.ReplaceAllString(msg, "comm ")
+		}
 		key := ""
 		if prefix != "" {
 			m := ncclPrefix.FindStringSubmatch(prefix)
@@ -170,9 +180,9 @@ func ncclReports(in io.Reader) ([]*ncclReport, error) {
 		}
 		prev := active[key]
 		// An explicit new initialization starts a fresh evidence window.
-		pluginStart := level == "INFO" && strings.HasPrefix(msg, "net/ofi initializing aws-ofi-nccl")
-		commStart := level == "INFO" && strings.HasPrefix(msg, "comm ") && strings.Contains(msg, "- init start")
-		if prev == nil || prev.newAttempt(pluginStart, commStart) {
+		pluginStart := info && strings.HasPrefix(msg, "net/ofi initializing aws-ofi-nccl")
+		commStart := info && strings.HasPrefix(msg, "comm ") && strings.Contains(msg, "- init start")
+		if prev == nil || (info && prev.newAttempt(pluginStart, commStart, msg)) {
 			if len(reports) >= 1024 {
 				return nil, errors.New("too many NCCL contexts, limit input to one job")
 			}

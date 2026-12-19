@@ -2,11 +2,14 @@
 
 ## Unreleased
 
-- Detect the `efa_rdm_mr_` registration functions and report MR symbol coverage by family in `doctor`.
-- Read NCCL initialization logs with `explain nccl` to check transport selection and diagnose plugin failures.
+- Detect `efa_rdm_mr_` registrations and the `efa_proto_` MR, message and RMA functions in libfabric 2.8.
+- Check provider symbol coverage with `doctor --json`. Use `--expect-fabric efa` or `--expect-fabric efa-direct` to require a complete reference family.
+- Read NCCL initialization logs with `explain nccl` to check transport selection and diagnose plugin failures. Recognize rank-prefixed initialization markers and separate sequential attempts.
 - Filter completion errors by `cq_err` and `prov_errno`. Display known EFA statuses in verbose output and Wireshark.
 - Compare multiple ports with repeated `--device` options or `--all-efa`. Report actual sample windows, resets and missing counters.
+- Sample device errors with `counters --scope device` or include traffic with `--scope both`. Flag short windows that may reuse cached readings.
 - Check Kubernetes lab allocations, select an exact MR fabric and draft an aggregate hardware report locally. The optional driver trigger now requires the full `CID` from `lab.py target`.
+- Check capture and replay exits and event counts before marking a new Kubernetes driver run as passed.
 
 The capture schema remains `efadump/1`. Hardware validation is tracked in [issue 6](https://github.com/changhyuni/efadump/issues/6).
 
