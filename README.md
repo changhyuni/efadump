@@ -56,6 +56,12 @@ Use `-i both` to include provider calls when `doctor` finds matching symbols. Ea
 - [Contributing](CONTRIBUTING.md) covers local tests and pull request review.
 - [Releases](docs/RELEASING.md) covers versioning, packaging and publication.
 
+## Project
+
+The next milestone is [EFA hardware validation](ROADMAP.md). To contribute, run the [Kubernetes lab](https://github.com/changhyuni/efadump/tree/main/examples/kubernetes) and submit a [hardware report](https://github.com/changhyuni/efadump/issues/new?template=hardware_validation.md) with aggregate results. You can also [work on an issue](https://github.com/changhyuni/efadump/issues) without an EFA host.
+
+[Roadmap](ROADMAP.md) | [Maintainers](MAINTAINERS.md) | [Governance](GOVERNANCE.md) | [Code of conduct](CODE_OF_CONDUCT.md)
+
 [Changelog](CHANGELOG.md) | [Security](SECURITY.md) | [BSD-2-Clause license](LICENSE) | [Third-party notices](NOTICE.txt)
 
 The BPF sources also offer GPL-2.0-only under their SPDX declarations.
