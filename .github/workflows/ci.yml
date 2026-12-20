@@ -26,7 +26,7 @@ jobs:
           sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends build-essential clang binutils linux-libc-dev libbpf-dev tshark
       - name: Build and run offline tests
         run: |
-          test -z "$(gofmt -l *.go)"
+          make check-format
           bash -n scripts/package.sh
           go mod download
           go mod verify
