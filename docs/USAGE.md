@@ -196,18 +196,85 @@ The parser recognizes `Init START` and `Init COMPLETE` with communicator prefixe
 | `efa_connect_failed` | A service or proxy Connect warning appeared with EFA and Libfabric selected. If the network line is absent, a matching OFI completion error is also required. [Check the peers](#diagnose-a-two-worker-efa-connection). |
 | `efa_completion_error` | A request or null-context completion failed on the selected EFA transport. Review the provider error and peer health. |
 | `efa_security_group_warning` | The OFI plugin flagged a possible security group problem on an EFA attempt. Verify the actual attachments and rules. |
-| `socket_selected` | NCCL explicitly selected Socket. A bootstrap socket alone does not qualify. |
+| `socket_selected` | NCCL explicitly selected Socket. Earlier EFA provider discovery can appear in the same attempt. |
+| `socket_channel` | A channel used Socket. The final network selection line is missing. |
+| `net_plugin_not_found`, `net_plugin_load_error`, `net_plugin_unsupported` | A NET plugin lookup, load or ABI check failed. The final network remains unknown. [Inspect the image](#diagnose-nccl-socket-fallback). |
 | `other_transport` | The log selected another network or provider. |
 | `invalid_topology`, `ofi_init_failed` | A recognized NET/OFI warning indicates a topology or initialization failure. Earlier provider selection can still be present. |
 | `insufficient_evidence`, `conflicting_evidence` | Check log boundaries, missing lines and the plugin version before drawing a conclusion. |
 
-JSON Lines output contains one record per observed attempt. The exit status describes parsing, so inspect `finding` and `initialization` for job results. A false `gdrdma_observed` or `gda_context_observed` means the corresponding marker was absent. A GDAKI context alone cannot establish traffic volume. Device-initiated work can bypass host probes.
+By default, JSON Lines output contains one record per observed attempt and the exit status describes parsing. Inspect `finding` and `initialization` for job results. A false `gdrdma_observed` or `gda_context_observed` means the corresponding marker was absent. A GDAKI context alone cannot establish traffic volume. Device-initiated work can bypass host probes.
 
 The optional flags `connect_error`, `ofi_completion_error`, `error_after_init` and `security_group_warning` appear in JSON only when observed. A late error preserves `initialization=complete`. Selection conflicts, initialization failures and explicit Socket selection retain their own findings. A generic collective failure without a matching NCCL stream cannot establish an EFA failure.
 
 The parser recognizes the [aws-ofi-nccl v1.21.0 warning](https://github.com/aws/aws-ofi-nccl/releases/tag/v1.21.0) only when its multiline banner immediately follows the OFI request error. Interleaved or reformatted messages can obscure the warning. A missing warning cannot rule out a configuration problem.
 
 The parser omits hostnames, process IDs and raw messages. Keep the original logs private. Input requires a recognized INFO or WARN line and allows up to 1,024 reports and lines shorter than 1 MiB. The JSON output is separate from the capture schema.
+
+### Diagnose NCCL Socket fallback
+
+Start with a complete log from one workload. A bootstrap connection can use a socket even when collective traffic uses EFA. A `NET/Socket` interface list only shows that NCCL enumerated interfaces. Look for the final `Using network` message in the same stream and attempt as the provider selection.
+
+Replay these synthetic logs on Linux without a cluster.
+
+```bash
+demo=examples/efa-socket
+./bin/efadump explain nccl < "$demo/lookup.txt"
+./bin/efadump explain nccl --summary < "$demo/mixed.txt"
+./bin/efadump explain nccl --require-efa --json < "$demo/recovered.txt"
+```
+
+| Input | Result | Next check |
+| --- | --- | --- |
+| `lookup.txt` | `net_plugin_not_found` and `network=unknown` | Check plugin discovery. The interface list cannot establish the selected transport. |
+| `mixed.txt` | One EFA selection and one Socket selection | Inspect the Socket attempt for `ofi_failure=cq_open`. Both streams discovered four EFA NICs. |
+| `recovered.txt` | Both attempts selected Libfabric and EFA | Confirm a two-worker collective and check port counters. |
+
+#### Check the selected network
+
+Enable `NCCL_DEBUG=INFO` and include `INIT,NET,ENV` in `NCCL_DEBUG_SUBSYS` for a test run. Keep all process prefixes. On Kubernetes, replace the example names and run the check on each worker.
+
+```bash
+set -o pipefail
+kubectl logs -n training worker-0 -c trainer |
+  ./bin/efadump explain nccl --summary --require-efa --json
+```
+
+`--summary` emits one report for the input. The four selection counts are `efa_selected`, `socket_selected`, `other_selected` and `unconfirmed`. They count attempts, so a retry in one process can contribute more than once. The parser accepts both `Libfabric` and `AWS Libfabric` with an explicit EFA provider. An earlier provider selection can coexist with a later Socket selection. A channel route alone leaves the overall selection unconfirmed.
+
+`--require-efa` prints the full result before returning status 1 if any observed attempt fails the check. Each attempt needs `efa_selected` or `efa_sendrecv_fallback` as its finding, no OFI initialization or queue failure and a confirmed minimum if `--expect-efa N` is set. A connection error can therefore count as both an EFA selection and a failed check. `efa_checks_failed` reports that count even without the exit-status option. Use `--framework` with per-attempt output only.
+
+This check cannot detect missing processes, prove that initialization completed or verify data delivery. Compare the observed streams with the launch plan. Inspect the original job exit status. Run the [multi-Pod example](https://github.com/changhyuni/efadump/tree/main/examples/kubernetes#check-nccl-logs-by-pod) for separate reports.
+
+#### Identify the failure stage
+
+Omit `--summary` to see the evidence and suggested check for each attempt.
+
+| Evidence | Action |
+| --- | --- |
+| `socket_forced=true` | Review `NCCL_NET=Socket` in the launcher. Keep intentional overrides for jobs that require them. |
+| `net_plugin=not_found` | Check the plugin filename, search paths and volume mounts inside the workload. |
+| `net_plugin=load_error` or `unsupported` | Compare the plugin's dependencies and exported NET ABI versions with the NCCL build. A single version probe or a missing CollNet symbol alone does not establish failure. |
+| `ofi_failure=initialization` | The OFI plugin ran. Inspect its first warning, provider configuration and device visibility. |
+| `ofi_failure=cq_open` | Check driver and libfabric compatibility and completion queue resources. Sample `create_cq_err` with `efadump counters --all-efa --scope device` on the same worker during a repeat run. A userspace failure may leave that counter unchanged. |
+| `socket_channel=true` | A channel route names Socket. A simultaneous Libfabric selection in the same attempt is conflicting evidence. Separate overlapping communicators. |
+
+#### Inspect a trusted plugin in the workload image
+
+The [NeMo RL report](https://github.com/NVIDIA-NeMo/RL/issues/1973) describes an installed plugin that NCCL missed. The [later clarification](https://github.com/NVIDIA-NeMo/RL/issues/1973#issuecomment-6431443533) distinguishes the image directory `/opt/amazon/aws-ofi-nccl/lib` from a host installation mounted under `/opt/amazon/ofi-nccl/lib`. Check the actual container and launcher environment. A missing directory in `LD_LIBRARY_PATH` alone does not prove a loader failure.
+
+Run this command in the training container or a matching test image with the same mounts and environment. Replace the example path with the trusted plugin file. The command reads the current process environment. It ignores the environment of other processes.
+
+```bash
+plugin=/opt/amazon/aws-ofi-nccl/lib/libnccl-net-aws-ofi.so
+./bin/efadump doctor --nccl-plugin "$plugin" --json
+```
+
+The `efadump/nccl-plugin/1` report lists exported `ncclNetPlugin_vN` interface versions. `lookup=matched` means the file matches the explicit absolute path or a search candidate. `different_file` means another file matched first. `unverified` leaves discovery open. The command checks literal absolute directories in `LD_LIBRARY_PATH` and recognizes the default `libnccl-net.so` name, a single library name or a plugin suffix. It follows symlinks when comparing file identities. Complex selectors and unresolved search entries can leave the check inconclusive.
+
+The inspector never loads the library. Check the loader cache, RPATH, RUNPATH, dependencies and NCCL version separately. See the [NCCL network selection rules](https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/env.html#nccl-net-plugin).
+
+For a controlled comparison, set the verified plugin path for a single test launch on each worker with a supported NCCL build. For example, in the launcher environment set `NCCL_NET_PLUGIN="$plugin"` for that run. Preserve the original settings for rollback. Compare the new per-attempt log with the baseline and retest a two-worker collective before changing the production image.
 
 ### Diagnose an empty EFA topology group
 
