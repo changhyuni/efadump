@@ -4,6 +4,8 @@
 
 ## Test results
 
+The December 20, 2026 run passed 51 Go tests, race detection, native C checks, 22 offline Kubernetes tests, sockets loopback, TShark replay and synthetic extcap capture. The device tests used simulated sysfs trees. Physical interface enumeration was restricted. Live EFA and Kubernetes tests remain open.
+
 The December 19, 2026 development run passed 46 Go tests, race detection, native C handler tests and 22 offline Kubernetes tests. TShark verified the EFA status labels against 12 synthetic CQ errors, including other providers and unknown codes. The local sockets workload completed nine registrations and nine closes. Synthetic symbols, simulated sysfs trees, sample NCCL messages and mocked Kubernetes responses exercise the diagnostics without verifying any physical device.
 
 Both C workloads passed syntax checks against eight libfabric header sets (`v2.1.0amzn5.0`, `v2.3.1amzn4.0`, `v2.4.0amzn5.0`, `v2.5.1`, `v2.6.0amzn1.0`, `v2.7.0amzn1.0`, `v2.7.0amzn2.0` and `v2.7.0amzn4.0`). Runtime compatibility on AWS remains open in [issue 6](https://github.com/changhyuni/efadump/issues/6).
@@ -34,6 +36,17 @@ make dist
 ```
 
 The CO-RE test reads `/sys/kernel/btf/vmlinux` or the x86-64 BTF file in `EFADUMP_TEST_BTF`. It skips relocation checks if neither is available.
+
+### EFA device discovery
+
+```bash
+./bin/efadump devices --demo --json
+go test -count=1 -run 'Devices|Counters'
+```
+
+The demo lists three synthetic adapters. The third lacks device counter information. The mixed-driver test uses a CPU worker fixture with an EFA named `rdmap0s1`, a non-EFA adapter named `efa0` and a third device with a hidden driver link. Only `rdmap0s1` appears in the inventory and contributes to the directory counts in `doctor`.
+
+An explicit selection that includes an unverified adapter fails before any counter output. A separate test switches the driver after the first complete sweep and checks that the sampler stops before emitting a second one.
 
 ### GPU and EFA placement
 
@@ -104,12 +117,14 @@ Build the test workload from source. It registers process-owned system memory wi
 
 ```bash
 make bin/efadump bin/mr-workload
+./bin/efadump devices
+./bin/efadump doctor --json
 fi_info -p efa -t FI_EP_RDM
 ldd ./bin/mr-workload | grep libfabric
 FI_PROVIDER=efa ./bin/mr-workload efa 30
 ```
 
-In a second terminal, replace `12345` with the printed PID during the 30-second delay.
+Check each listed EFA against its `/sys/class/infiniband/NAME/device/driver` link. On a stable worker, the number of unique device names should match `efa_devices`. Check provider availability separately with `fi_info`. In a second terminal, replace `12345` with the printed PID during the 30-second delay.
 
 ```bash
 PID=12345

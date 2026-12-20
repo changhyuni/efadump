@@ -57,6 +57,28 @@ Run `./bin/efadump -D` to list sources. Pass a name or its number to `-i`. Run `
 
 `-i any` selects both live layers for one PID. The equivalent subcommand is `trace --layer both`. Without a layer, `trace` defaults to `driver`.
 
+### List EFA devices
+
+Use `devices` to identify EFA adapters on the worker before sampling counters. The command reads sysfs without attaching probes or reading counter values. It works on CPU and GPU workers. The first command uses synthetic data only.
+
+```bash
+./bin/efadump devices --demo
+./bin/efadump devices
+./bin/efadump devices --json
+```
+
+Each row describes a port on a device whose `/sys/class/infiniband/NAME/device/driver` link points to `efa`. Device names can vary. Pass a name from the EFA column to `counters --device` or `topology --device`. Use `-D` to list capture sources for `-i`.
+
+| Column | Meaning |
+| --- | --- |
+| `PCI`, `NUMA` | PCI function and NUMA node. A negative node or missing metadata yields `unknown`. |
+| `PORT`, `STATE` | Port number and state reported by the driver. A device with no visible ports has a single row with `-` for the port. |
+| `PORT_COUNTERS`, `DEVICE_COUNTERS` | Counts of supported names in each visible `hw_counters` directory. Device counts repeat on every port. An unavailable directory yields `unknown`. |
+
+`--json` writes one `efadump/devices/1` object. Each entry in `efas` includes `device`, `pci`, `numa`, `device_counters` and `ports`. Each port includes `port`, `state` and `port_counters`. The counter arrays contain sorted names. An unavailable directory yields `null` and a readable directory with no matches yields `[]`. An unknown NUMA node is `null`. Demo reports have `synthetic: true`.
+
+The command exits nonzero if it cannot enumerate the inventory or verify any EFA binding. Run on the worker if a container hides the driver links. A container may also see adapters outside its allocation. Verify Pod access separately. An `ACTIVE` state and visible counter files alone cannot establish a successful transfer. Keep device identifiers local.
+
 ### Trace a live process
 
 Start on a test host where you have permission to trace the workload. For containers, use the PID visible on the host. Replace `12345` with that PID.
@@ -89,7 +111,7 @@ Run the first command for a host inventory. To check an image before a job, set 
 ./bin/efadump doctor --pid "$PID" --expect-fabric efa-direct --json
 ```
 
-`--json` writes one `efadump/doctor/1` object. Standard output omits paths, PIDs, addresses and raw messages. Keep stderr private. The host fields describe visibility. Counter directory counts include all visible RDMA devices. A null `driver_symbols` means the kernel listing could not be read.
+`--json` writes one `efadump/doctor/1` object. Standard output omits paths, PIDs, addresses and raw messages. Keep stderr private. The host fields describe visibility. `efa_devices` counts visible devices bound to `efa`. Zero means no bindings could be verified and `null` means discovery failed. The port and device directory totals now count only verified EFA adapters. A null `driver_symbols` means the kernel listing could not be read. Offline library checks work without EFA hardware.
 
 | `provider_state` | Meaning |
 | --- | --- |
@@ -180,7 +202,7 @@ The parser omits hostnames, process IDs and raw messages. Keep the original logs
 
 ### Inspect port counters
 
-Choose a device reported by `doctor`. The following example uses port 1.
+Choose a name from [`devices`](#list-efa-devices). The following example uses port 1.
 
 ```bash
 ./bin/efadump counters --device rdmap0s31 --port 1 --interval 1s --samples 10 --json
@@ -190,7 +212,9 @@ Choose a device reported by `doctor`. The following example uses port 1.
 ./bin/efadump counters --all-efa --scope both --samples 3 --json
 ```
 
-Repeat `--device` or use `--all-efa` to discover devices with a visible `device/driver` link to `efa` at startup. The first sweep sets a baseline. Each subsequent sweep reads all selected directories before printing any row. Reads are sequential. Use each row's measured `window_ns` to compute rates.
+Repeat `--device` or use `--all-efa` to discover the set of devices at startup. Both modes verify each selected device's driver link before the baseline and each subsequent sweep. If any binding cannot be verified as EFA, the command stops before printing that sweep. Earlier sweeps remain valid observations. Run on the worker if a container hides the link.
+
+The first sweep sets a baseline. Each subsequent sweep reads all selected directories before printing any row. Reads are sequential. Use each row's measured `window_ns` to compute rates.
 
 | `--scope` | Rows per device and interval |
 | --- | --- |
