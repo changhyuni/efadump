@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -24,6 +25,7 @@ type doctorReport struct {
 	KernelBTF         bool                      `json:"kernel_btf"`
 	EFAModule         bool                      `json:"efa_module"`
 	RDMASysfs         bool                      `json:"rdma_sysfs"`
+	EFADevices        *int                      `json:"efa_devices"`
 	DeviceCounterDirs int                       `json:"device_counter_dirs"`
 	PortCounterDirs   int                       `json:"port_counter_dirs"`
 	DriverSymbols     map[string]bool           `json:"driver_symbols"`
@@ -124,6 +126,32 @@ func (r doctorReport) checkFabric() error {
 	return fmt.Errorf("incomplete %s reference symbols, check the selected image and matching --symbols or try a separate hook run", r.ExpectFabric)
 }
 
+func (r *doctorReport) inspectDevices(root string, text io.Writer) {
+	names, err := efaDevices(root)
+	if err != nil && !errors.Is(err, errNoEFA) {
+		fmt.Fprintln(text, "EFA device inventory unavailable")
+		return
+	}
+	count := len(names)
+	r.EFADevices = &count
+	fmt.Fprintf(text, "EFA devices=%d\n", count)
+	countDir := func(dir string) int {
+		path := filepath.Join(dir, "hw_counters")
+		if info, err := os.Stat(path); err == nil && info.IsDir() {
+			fmt.Fprintln(text, "counter directory", path)
+			return 1
+		}
+		return 0
+	}
+	for _, name := range names {
+		dir := filepath.Join(root, name)
+		r.DeviceCounterDirs += countDir(dir)
+		for _, n := range portNumbers(dir) {
+			r.PortCounterDirs += countDir(filepath.Join(dir, "ports", strconv.Itoa(n)))
+		}
+	}
+}
+
 func doctor(t target, expect string, asJSON bool, out io.Writer) error {
 	if expect != "" && expect != "efa" && expect != "efa-direct" {
 		return errors.New("--expect-fabric must be efa or efa-direct")
@@ -150,15 +178,7 @@ func doctor(t target, expect string, asJSON bool, out io.Writer) error {
 	r.KernelBTF = visible("/sys/kernel/btf/vmlinux")
 	r.EFAModule = visible("/sys/module/efa")
 	r.RDMASysfs = visible(rdmaRoot)
-	countDirs := func(glob string) int {
-		dirs, _ := filepath.Glob(filepath.Join(rdmaRoot, glob))
-		for _, d := range dirs {
-			fmt.Fprintln(text, "counter directory", d)
-		}
-		return len(dirs)
-	}
-	r.PortCounterDirs = countDirs("*/ports/*/hw_counters")
-	r.DeviceCounterDirs = countDirs("*/hw_counters")
+	r.inspectDevices(rdmaRoot, text)
 	r.DriverSymbols = driverSymbols()
 	if r.DriverSymbols == nil {
 		fmt.Fprintln(text, "kernel symbol listing unavailable")

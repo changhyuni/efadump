@@ -37,6 +37,24 @@ The first call returned a retryable error. The provider accepted a second call 2
 
 The demo contains one retryable WRITE and one memory region (MR) with an observed lifetime of 3.698 ms.
 
+## Find EFA devices
+
+Run `./bin/efadump devices` on a worker to list adapters bound to the AWS EFA driver. No GPU or tracing privileges are required. Try the same view without hardware.
+
+```bash
+./bin/efadump devices --demo
+```
+
+```text
+DEMO (synthetic)
+EFA   PCI           NUMA     PORT  STATE    PORT_COUNTERS  DEVICE_COUNTERS
+efa0  0000:1a:01.0  0        1     ACTIVE   4              2
+efa1  0000:2b:00.0  0        1     ACTIVE   4              2
+efa2  0000:81:01.0  unknown  1     unknown  4              unknown
+```
+
+The last two columns count visible counter names. Use [`devices --json`](docs/USAGE.md#list-efa-devices) to see the names and `counters --all-efa` to measure changes. An active port alone cannot confirm traffic.
+
 ## Trace a process
 
 On an authorized EFA test host, replace `12345` with the host PID of one rank.
