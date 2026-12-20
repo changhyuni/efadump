@@ -109,6 +109,68 @@ class PlacementTests(unittest.TestCase):
         self.assertEqual(report["requests"], {"vpc.amazonaws.com/efa": "4", "nvidia.com/gpu": "1"})
         self.assertEqual(report["dra_root_coverage"], "unknown")
         self.assertFalse(report["devices"])
+        self.assertNotIn("dra_net", report)
+        self.resources["limits"] = self.resources.pop("requests")
+        self.assertEqual(self.inspect()["requests"], report["requests"])
+
+    def efa_inventory(self, allocated, unknown=8):
+        devices = self.slices[p.NET][0]["spec"]["devices"]
+        devices.clear()
+        del self.results[1:]
+        for i in range(10):
+            attrs = copy.deepcopy(self.efa)
+            attrs["dra.net/pciAddress"]["string"] = f"0000:1a:{i+1:02x}.0"
+            attrs["dra.net/pciVendor"] = {"string": "Amazon.com, Inc."}
+            attrs["dra.net/rdma"] = {"bool": True}
+            attrs["dra.net/pciSubsystem"] = {"string": "efa3" if i < 2 else "efa4"}
+            if i >= 10 - unknown:
+                attrs["dra.net/pciDevice"]["string"] = "unknown"
+            devices.append({"name": f"nic-{i}", "attributes": attrs})
+            if i < allocated:
+                self.results.append({"request": "net", "device": f"nic-{i}", "driver": p.NET,
+                                     "pool": "efa-pool"})
+        return devices
+
+    def test_efa4_discovery_and_allocation(self):
+        for allocated, unknown, unresolved, coverage in (
+            (2, 8, 0, "complete"), (10, 8, 8, "partial"), (10, 0, 0, "complete")
+        ):
+            self.efa_inventory(allocated, unknown)
+            self.results.append(self.results[-1])  # Repeated membership counts once.
+            report = self.inspect()
+            self.assertEqual(self.calls, 5)
+            self.assertEqual(report["dra_net"], {"allocated_devices": allocated,
+                                                 "published_efa": 10 - unknown, "unknown_efa4": unknown})
+            self.assertEqual(report["unresolved_devices"], unresolved)
+            self.assertEqual(report["dra_root_coverage"], coverage)
+            self.assertEqual(len(report["pairs"]), allocated - unresolved)
+
+    def test_filtered_and_incomplete_inventory(self):
+        devices = self.efa_inventory(2)
+        del devices[2:]
+        self.assertEqual(self.inspect()["dra_net"], {"allocated_devices": 2,
+                                                     "published_efa": 2, "unknown_efa4": 0})
+        collection = self.slices[p.NET]
+        other = copy.deepcopy(collection[0])
+        other["spec"]["nodeName"] = "other"
+        collection.append(other)
+        self.assertEqual(self.inspect()["dra_net"]["published_efa"], 2)
+        devices.append(devices[1])
+        self.assertIsNone(self.inspect()["dra_net"]["published_efa"])
+        del devices[1:]
+        self.assertIsNone(self.inspect()["dra_net"]["unknown_efa4"])
+        collection[0]["spec"]["pool"]["resourceSliceCount"] = 2
+        self.assertIsNone(self.inspect()["dra_net"]["published_efa"])
+
+    def test_unknown_is_not_an_efa(self):
+        attrs = self.efa_inventory(2)[2]["attributes"]
+        short = {k.split("/")[-1]: v for k, v in attrs.items()}
+        self.assertTrue(p.unknown_efa4(short))
+        self.assertIsNone(p.identify(p.NET, short))
+        for field, value in (("pciVendor", {"string": "other"}), ("pciSubsystem", {"string": "efa3"}),
+                             ("pciDevice", {"string": "other"}), ("rdma", {"bool": 1})):
+            self.assertFalse(p.unknown_efa4(dict(short, **{field: value})))
+            self.assertFalse(p.unknown_efa4(dict(attrs, **{field: value})))
 
     def test_reservation_and_identity(self):
         after = copy.deepcopy(self.pod)

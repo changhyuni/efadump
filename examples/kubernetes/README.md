@@ -8,6 +8,18 @@ If NCCL initializes on both workers and the first collective fails, follow the [
 
 ## Inspect an existing GPU Pod
 
+For a quick count, specify the minimum EFA allocation for one container. Run from a trusted client with Python 3.9 or newer and kubectl. The example expects ten EFAs. Choose the workload's actual target, especially on shared workers.
+
+```bash
+kubectl config current-context
+./bin/efadump explain placement --expect-efa 10 \
+  --namespace training --pod worker-0 --container trainer
+```
+
+If `dra_root_coverage=complete` and `minimum_shortfall=8` appear together, the two assigned devices have usable root information but the allocation is too small. Follow the [EFA allocation guide](../../docs/USAGE.md#check-an-efa-allocation-on-kubernetes) to check DRANET discovery, ResourceClaims and EFA4 names. If the application discovers its expected NICs but reports an empty group, follow the [NCCL topology guide](../../docs/USAGE.md#diagnose-an-empty-efa-topology-group).
+
+### Inspect individual PCIe pairs
+
 This optional check is independent of the host-memory lab below. It uses only `kubectl get` in the current context. It creates no resources, executes no commands inside the Pod and needs no access to Pod logs. Run from the repository root with Python 3.9 or newer. Replace the example namespace, Pod and regular container.
 
 ```bash
@@ -16,7 +28,7 @@ python3 -B examples/kubernetes/placement.py \
   --namespace training --pod worker-0 --container trainer
 ```
 
-The helper reads the selected running Pod twice to detect replacement or a container restart. With explicit DRA claims it also needs permission to get those namespaced ResourceClaims and list ResourceSlices. Slice queries are filtered by node and driver. Keep output private because it can include PCI identifiers.
+The CLI embeds this helper. It reads the selected running Pod twice to detect replacement or a container restart. With explicit DRA claims it also needs permission to get those namespaced ResourceClaims and list ResourceSlices. Slice queries are filtered by node and driver. Keep helper output private because it can include PCI identifiers. Pipe it to `./bin/efadump explain placement --expect-efa 10` for an aggregate report.
 
 | Allocation | What the report can show |
 | --- | --- |
@@ -25,6 +37,8 @@ The helper reads the selected running Pod twice to detect replacement or a conta
 | Partial DRA evidence | Unsupported devices, ambiguous matches and incomplete pools contribute to `unresolved_devices`. An absent root leaves a pair's comparison unknown. |
 
 The `efadump/placement/1` JSON report uses zero-based indices into `devices`. For example, `{"gpu": 1, "efa": 0, "pcie_root": "same"}` compares the second device with the first. All resolved GPU and EFA combinations appear. `dra_root_coverage` describes the available comparisons across selected DRA allocations. A complete report can contain different roots. `process_visibility` stays unknown because the helper cannot verify runtime access, GPU selection or traffic.
+
+The optional `dra_net` object reports unique `allocated_devices` for the selected container and the node's `published_efa` and `unknown_efa4` counts. Incomplete pool generations, duplicate device names or a missing allocated device leave both inventory counts null. Only explicit EFA product names qualify as recognized EFAs.
 
 The example supports node-local `resource.k8s.io/v1` slices for full GPUs advertised by `gpu.nvidia.com` and Elastic Fabric Adapters advertised by `dra.net`. It checks the adapter type because this driver also publishes other network devices. MIG, VFIO, implicit extended-resource claims and other drivers need separate verification. A missing allocation, missing reservation or changing target stops the check.
 
