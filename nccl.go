@@ -13,9 +13,11 @@ import (
 	"strings"
 )
 
-const ncclUsage = `Usage: efadump explain nccl [--expect-efa N] [--framework FILE] [--json] < job.log
-  Compare reported EFA NICs to a per-process minimum. Optionally check a trusted
-  framework shared library for exported hwloc symbols without loading it.
+const ncclUsage = `Usage: efadump explain nccl [--expect-efa N] [--require-efa] [--summary | --framework FILE] [--json] < job.log
+  Compare reported EFA NICs to a per-process minimum. Use --summary to count
+  selections across attempts. Use --require-efa to fail after reporting any
+  attempt with an unconfirmed EFA selection, a shortfall or a recognized error.
+  Use --framework to check a trusted library for exported hwloc symbols.
 `
 
 // NCCL's bracketed CUDA device is local to the process. Never use it as a
@@ -24,10 +26,10 @@ var (
 	ncclInitPrefix = regexp.MustCompile(`^(?:\[rank [0-9]+\] )?ncclcomm(?:initrank(?:config|scalable)?|initall|split|shrink|grow) comm `)
 	ncclPrefix     = regexp.MustCompile(`(?:^|\s)(\S{1,255}:[0-9]{1,10}):[0-9]{1,10}\s+\[(-?[0-9]{1,5})\](?:\s|$)`)
 	ncclProvider   = regexp.MustCompile(`^net/ofi selected provider is ([a-z0-9_;+-]+)(?:, fabric is ([a-z0-9_-]+))?(?: \(found ([0-9]{1,6}) nics?\))?\.?$`)
-	ncclNetwork    = regexp.MustCompile(`^using network ([a-z0-9_-]+)(?:/v[0-9]+)?$`)
+	ncclNetwork    = regexp.MustCompile(`^using network (aws libfabric|[a-z0-9_-]+)(?:/v[0-9]+)?$`)
 	ncclProtocol   = regexp.MustCompile(`^net/ofi using transport protocol (rdma|sendrecv)(?: \([^)]*\))?\.?$`)
 	ncclGroupSize  = regexp.MustCompile(`^net/ofi unexpected topo group size of ([0-9]{1,6})(?: |$)`)
-	ncclGDR        = regexp.MustCompile(`\bvia net/libfabric/\S*/gdrdma\b`)
+	ncclGDR        = regexp.MustCompile(`\bvia net/(?:aws )?libfabric/\S*/gdrdma\b`)
 	ncclConnect    = regexp.MustCompile(`^(?:\[service thread\] error encountered progressing operation=connect(?:,|$)|\[proxy service [0-9]+\] failed to execute operation connect(?: |$))`)
 )
 
@@ -43,8 +45,9 @@ const (
 )
 
 type ncclReport struct {
-	Stream          int           `json:"stream"`
-	Attempt         int           `json:"attempt"`
+	Stream  int `json:"stream"`
+	Attempt int `json:"attempt"`
+	transportEvidence
 	Network         string        `json:"network"`
 	Provider        string        `json:"provider"`
 	Fabric          string        `json:"fabric"`
@@ -80,10 +83,6 @@ func (r *ncclReport) record(dst *string, value string) {
 
 // Only fixed output enums, flags and bounded device counts leave the parser.
 func (r *ncclReport) observe(msg string, warn bool) {
-	pluginFailure := warn && (strings.HasPrefix(msg, "net/ofi caught exception in plugin init") || strings.HasPrefix(msg, "net/ofi initializing plugin failed"))
-	if pluginFailure {
-		r.pluginFailed = true
-	}
 	switch {
 	case warn && strings.HasPrefix(msg, "net/ofi ") && (strings.Contains(msg, "invalid topo group size") || strings.Contains(msg, "unexpected topo group size")):
 		r.topology = true
@@ -99,8 +98,6 @@ func (r *ncclReport) observe(msg string, warn bool) {
 			}
 			r.GroupSize = &n
 		}
-		r.record(&r.Initialization, "failed")
-	case pluginFailure:
 		r.record(&r.Initialization, "failed")
 	case warn:
 		switch {
@@ -134,6 +131,8 @@ func (r *ncclReport) observe(msg string, warn bool) {
 		}
 		network := m[1]
 		switch network {
+		case "aws libfabric":
+			network = "libfabric"
 		case "libfabric", "socket", "ib":
 		default:
 			network = "other"
@@ -187,8 +186,13 @@ func (r *ncclReport) observe(msg string, warn bool) {
 }
 
 func (r *ncclReport) conclude() {
+	// The external plugin and the NCCL communicator initialize separately.
+	// An OFI failure can be followed by a successful Socket communicator.
+	if r.pluginFailed && r.Initialization == "unknown" && r.Network == "unknown" && !r.SocketChannel {
+		r.Initialization = "failed"
+	}
 	switch {
-	case r.conflict || r.retry >= efaRetrySelected:
+	case r.conflict || r.retry >= efaRetrySelected || r.SocketChannel && r.Network != "unknown" && r.Network != "socket":
 		r.Finding = "conflicting_evidence"
 		r.Check = "Use one complete initialization attempt per process and device."
 	case r.topology && !r.Fallback:
@@ -197,12 +201,15 @@ func (r *ncclReport) conclude() {
 		if r.Provider == "efa" && r.GroupSize != nil && *r.GroupSize == 0 {
 			r.Check = "The RDMA plugin built an empty group. Compare PCI discovery and hwloc symbols in the workload with a known-good image."
 		}
-	case r.Initialization == "failed":
-		r.Finding = "ofi_init_failed"
-		r.Check = "Inspect plugin loading and the libfabric installation in the workload image."
 	case r.Network == "socket":
 		r.Finding = "socket_selected"
-		r.Check = "If EFA was expected, check the network plugin and library paths inside the workload."
+		r.Check = r.transportCheck()
+	case r.SocketChannel:
+		r.Finding = "socket_channel"
+		r.Check = "A channel used Socket. " + r.transportCheck()
+	case r.Initialization == "failed" || r.pluginFailed || r.OFIFailure == "cq_open" && r.Network == "unknown":
+		r.Finding = "ofi_init_failed"
+		r.Check = r.transportCheck()
 	case r.Provider == "efa" && (r.Network == "libfabric" || r.Network == "unknown") && r.GroupWarning:
 		r.Finding = "efa_security_group_warning"
 		r.Check = "The OFI plugin flagged a possible security group problem. Check inbound and outbound self rules with efadump explain security-groups."
@@ -221,6 +228,12 @@ func (r *ncclReport) conclude() {
 	case r.Network == "ib" || r.Network == "other" || r.Network == "libfabric" && r.Provider == "other":
 		r.Finding = "other_transport"
 		r.Check = "Check network and provider selection for this workload."
+	case r.Network == "unknown" && (r.NetPlugin == "not_found" || r.NetPlugin == "unsupported" || r.NetPlugin == "load_error"):
+		r.Finding = "net_plugin_" + r.NetPlugin
+		r.Check = r.transportCheck() + " Collect the final Using network line."
+	case r.SocketInterface:
+		r.Finding = "insufficient_evidence"
+		r.Check = "Socket interfaces were enumerated. Collect the final Using network line or a channel route."
 	default:
 		r.Finding = "insufficient_evidence"
 		r.Check = "Collect NCCL_DEBUG=INFO output for one full initialization, including INIT and NET."
@@ -297,7 +310,9 @@ func ncclReports(in io.Reader) ([]*ncclReport, error) {
 		// An explicit new initialization starts a fresh evidence window.
 		pluginStart := info && strings.HasPrefix(msg, "net/ofi initializing aws-ofi-nccl")
 		commStart := info && strings.HasPrefix(msg, "comm ") && strings.Contains(msg, "- init start")
-		if prev == nil || (info && prev.newAttempt(pluginStart, commStart, msg)) {
+		event := pluginEvent(msg)
+		setup := event != "" || info && (socketSetting.MatchString(msg) || socketInterface.MatchString(msg))
+		if prev == nil || (info && prev.newAttempt(pluginStart, commStart, msg)) || prev.Initialization == "complete" && setup {
 			if len(reports) >= 1024 {
 				return nil, errors.New("too many NCCL contexts, limit input to one job")
 			}
@@ -312,6 +327,7 @@ func ncclReports(in io.Reader) ([]*ncclReport, error) {
 		r := active[key]
 		r.pluginStart = r.pluginStart || pluginStart
 		r.commStart = r.commStart || commStart
+		r.observeTransport(msg, !info, event)
 		r.observe(msg, level == "WARN")
 		if level == "WARN" && ofiRequestError(msg) {
 			pending, separators = r, 0
@@ -374,6 +390,8 @@ func explainNCCL(args []string, in io.Reader, dst, log io.Writer) error {
 	fs.SetOutput(log)
 	fs.Usage = func() { fmt.Fprint(log, ncclUsage) }
 	asJSON := fs.Bool("json", false, "print one JSON object per attempt")
+	summary := fs.Bool("summary", false, "summarize network selections across attempts")
+	require := fs.Bool("require-efa", false, "fail if any attempt fails the EFA check")
 	expected := fs.Int("expect-efa", 0, "minimum NICs for this process")
 	framework := fs.String("framework", "", "trusted framework ELF shared library")
 	if err := fs.Parse(args); err != nil {
@@ -386,7 +404,7 @@ func explainNCCL(args []string, in io.Reader, dst, log io.Writer) error {
 	fs.Visit(func(f *flag.Flag) {
 		invalid = invalid || f.Name == "expect-efa" && *expected < 1 || f.Name == "framework" && *framework == ""
 	})
-	if fs.NArg() != 0 || invalid {
+	if fs.NArg() != 0 || invalid || *summary && *framework != "" {
 		return errors.New(strings.TrimSpace(ncclUsage))
 	}
 	var exports *hwlocExports
@@ -402,6 +420,9 @@ func explainNCCL(args []string, in io.Reader, dst, log io.Writer) error {
 	}
 	for _, r := range rows {
 		r.compareNICs(*expected)
+		if *summary {
+			continue
+		}
 		r.Framework = exports
 		if exports != nil && (exports.Init || exports.Load) && (r.Finding == "invalid_topology" || r.Finding == "efa_sendrecv_fallback") {
 			r.Check += " The framework exports hwloc. Verify which implementation the process resolves."
@@ -413,7 +434,7 @@ func explainNCCL(args []string, in io.Reader, dst, log io.Writer) error {
 			if r.NICs != nil {
 				nics = strconv.Itoa(*r.NICs)
 			}
-			evidence := r.topologyEvidence()
+			evidence := r.transportText() + r.topologyEvidence()
 			if r.ConnectError || r.CompletionError {
 				evidence += fmt.Sprintf("  connect_error=%t ofi_completion_error=%t error_after_init=%t security_group_warning=%t\n",
 					r.ConnectError, r.CompletionError, r.AfterInit, r.GroupWarning)
@@ -423,6 +444,17 @@ func explainNCCL(args []string, in io.Reader, dst, log io.Writer) error {
 		}
 		if err != nil {
 			return err
+		}
+	}
+	if *summary || *require {
+		s := summarizeNCCL(rows)
+		if *summary {
+			if err := s.write(dst, *asJSON); err != nil {
+				return err
+			}
+		}
+		if *require && s.Failed > 0 {
+			return errRequireEFA
 		}
 	}
 	return nil
