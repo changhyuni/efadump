@@ -2,7 +2,7 @@
 #ifndef EFADUMP_METADATA_H
 #define EFADUMP_METADATA_H
 
-// Shared wire layout. Keep in sync with event.go. Only lengths, permissions,
+// Shared wire layout. Keep in sync with internal/trace/event.go. Only lengths, permissions,
 // and an interface hint are read. Never read a key, iov_base or message data.
 enum operation {
     REG = 1, DMABUF = 2, DEREG = 3, MR = 4,
