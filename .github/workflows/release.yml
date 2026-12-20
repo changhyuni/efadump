@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Version matching main.go, including the leading v
+        description: Version matching internal/version/version.go, including the leading v
         type: string
         required: true
 
@@ -42,7 +42,7 @@ jobs:
             test "$GITHUB_REF" = "refs/tags/$TAG"
           fi
           git merge-base --is-ancestor HEAD origin/main
-          grep -Fx "const version = \"${TAG#v}\"" main.go
+          grep -Fx "const Current = \"${TAG#v}\"" internal/version/version.go
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 

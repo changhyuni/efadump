@@ -2,7 +2,7 @@
 
 Use the demo or an isolated libfabric sockets workload for most changes. Both work without an AWS account.
 
-Review the [roadmap](ROADMAP.md) and [code of conduct](CODE_OF_CONDUCT.md) before getting started.
+Review the [roadmap](docs/ROADMAP.md) and [code of conduct](docs/CODE_OF_CONDUCT.md) before getting started.
 
 ## Choose a contribution
 
@@ -17,6 +17,25 @@ Review the [roadmap](ROADMAP.md) and [code of conduct](CODE_OF_CONDUCT.md) befor
 2. Branch from `main`. Keep the change focused and add a regression test where possible.
 3. Write all documentation in English. Use plain headings, concise instructions and reproducible examples. Omit emoji and decorative symbols.
 4. Open a PR against `main`. Include the expected result, the tests you ran and any hardware limitations. Use synthetic values in examples. Keep production captures and raw logs private.
+
+## Source layout
+
+Start in `cmd/efadump/commands.go` to follow a command. Keep process setup and argument routing in `cmd/efadump`. Place implementation and unit tests together under `internal/`.
+
+| Package | Responsibility |
+| --- | --- |
+| `capture` | Capture options, filters, hook input, MR summaries, pcapng, replay, rotation and extcap |
+| `trace` | Live probes, provider symbols, event decoding, synthetic events and host probe checks |
+| `host` | EFA inventory, hardware counters, PCI addresses and GPU topology |
+| `nccl` | Startup logs, transport selection, plugin inspection and framework symbols |
+| `placement` | Kubernetes resource allocation and read-only placement checks |
+| `ec2` | EFA security group rules and optional AWS CLI lookups |
+| `version` | Version shared by the CLI, capture writer and extcap |
+| `testutil` | Test helpers for commands and fixtures |
+
+The capture pipeline passes an event handler to `trace.Live` or `trace.Demo`. Both feed the same filters and writers. Diagnostic packages can run independently of the capture pipeline.
+
+Keep probe sources in `bpf/`, the Lua dissector in `wireshark/` and cross-component checks in `tests/`. Edit the placement collector in `examples/kubernetes/placement.py`. Make builds the probe object and stages the collector for embedding. Run `make` before using Go tools directly in a fresh checkout.
 
 ## Test locally
 
@@ -51,7 +70,7 @@ Reproduce the reported behavior, resolve review comments and check the latest co
 
 ## Maintainer workflow
 
-The [maintainer](MAINTAINERS.md) handles triage, merging and releases. Follow the [decision process](GOVERNANCE.md#decisions) and keep the rationale on the issue or PR.
+The [maintainer](docs/MAINTAINERS.md) handles triage, merging and releases. Follow the [decision process](docs/GOVERNANCE.md#decisions) and keep the rationale on the issue or PR.
 
 | When | Action |
 | --- | --- |
