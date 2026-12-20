@@ -8,14 +8,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 )
-
-const rdmaRoot = "/sys/class/infiniband"
 
 var portMetrics = []string{
 	"rdma_write_wrs", "rdma_write_bytes", "rdma_write_wr_err", "rdma_write_recv_bytes",
@@ -41,8 +38,6 @@ func counterNames(scope string) []string {
 	return portMetrics
 }
 
-var devName = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$`)
-
 type counterConfig struct {
 	devices       []string
 	scope         string
@@ -52,7 +47,7 @@ type counterConfig struct {
 }
 
 func (c *counterConfig) flags(f *flag.FlagSet) {
-	f.Func("device", "RDMA device name, repeat for multiple devices", func(name string) error {
+	f.Func("device", "EFA device name, repeat for multiple devices", func(name string) error {
 		if !devName.MatchString(name) {
 			return errors.New("invalid RDMA device name")
 		}
@@ -85,7 +80,7 @@ func snapshot(dir string, names []string) (map[string]uint64, error) {
 		s[m] = n
 	}
 	if len(s) == 0 {
-		return nil, errors.New("no supported hw_counters found, check the selected scope with doctor")
+		return nil, errors.New("no supported hw_counters found, check the selected scope with efadump devices")
 	}
 	return s, nil
 }
@@ -118,31 +113,6 @@ type counterRow struct {
 	Delta       map[string]uint64 `json:"delta"`
 	Reset       []string          `json:"reset,omitempty"`
 	Missing     []string          `json:"missing,omitempty"`
-}
-
-// Discovery runs once. Do not mix non-EFA RDMA devices into --all-efa.
-func efaDevices(root string) ([]string, error) {
-	entries, err := os.ReadDir(root)
-	if err != nil {
-		return nil, err
-	}
-	var names []string
-	for _, entry := range entries {
-		driver, err := os.Readlink(filepath.Join(root, entry.Name(), "device", "driver"))
-		if os.IsNotExist(err) {
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-		if filepath.Base(driver) == "efa" && devName.MatchString(entry.Name()) {
-			names = append(names, entry.Name())
-		}
-	}
-	if len(names) == 0 {
-		return nil, errors.New("no visible EFA driver links, select a device with --device")
-	}
-	return names, nil
 }
 
 type counterWindow struct {
@@ -216,6 +186,21 @@ func counters(ctx context.Context, c counterConfig, o *output) error {
 	return sampleCounters(ctx, rdmaRoot, c, o)
 }
 
+// Validate the entire selection before each sweep, including the baseline.
+// A device name may have been reassigned since discovery.
+func checkEFASelection(root string, names []string) error {
+	for _, name := range names {
+		ok, err := efaBound(root, name)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return fmt.Errorf("%s: cannot verify EFA driver binding, run efadump devices on the worker", name)
+		}
+	}
+	return nil
+}
+
 func sampleCounters(ctx context.Context, root string, c counterConfig, o *output) error {
 	if c.scope != "port" && c.scope != "device" && c.scope != "both" {
 		return errors.New("--scope must be port, device or both")
@@ -229,6 +214,9 @@ func sampleCounters(ctx context.Context, root string, c counterConfig, o *output
 			return err
 		}
 		c.devices = names
+	}
+	if err := checkEFASelection(root, c.devices); err != nil {
+		return err
 	}
 	var windows []counterWindow
 	for _, dev := range c.devices {
@@ -253,6 +241,9 @@ func sampleCounters(ctx context.Context, root string, c counterConfig, o *output
 		case <-ctx.Done():
 			return nil
 		case <-time.After(c.interval):
+		}
+		if err := checkEFASelection(root, c.devices); err != nil {
+			return err
 		}
 		rows := make([]counterRow, len(windows))
 		for j := range windows {

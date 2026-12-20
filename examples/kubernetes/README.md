@@ -150,9 +150,10 @@ Both peers run `fi_pingpong -p efa -e rdm -I 16 -S 4096 -c`. The client also rec
 
 Open `efa-server-*.pcapng` and `efa-client-*.pcapng` in Wireshark. With the [Lua plugin](../../wireshark/efadump.lua) loaded, filter for `efadump.op == "SEND" && efadump.bytes == 4096`. Extra posted receives and short control messages are normal. Keep captures private and avoid saving raw libfabric logs.
 
-On the worker, compare [port traffic and device errors](../../docs/USAGE.md#inspect-port-counters) during a quiet window and during the same transfer.
+On each worker, run [`devices`](../../docs/USAGE.md#list-efa-devices) from the repository root to check the visible EFA adapters and counter names. A worker can expose more devices than the Pod received. If the container hides the driver links, keep this check on the worker. Compare [port traffic and device errors](../../docs/USAGE.md#inspect-port-counters) during a quiet window and during the same transfer.
 
 ```bash
+./bin/efadump devices --json
 ./bin/efadump counters --all-efa --scope both --interval 1s --samples 10 --json
 ```
 

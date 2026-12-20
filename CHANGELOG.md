@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- List EFA adapters, PCI IDs, NUMA nodes, port states and visible counter names with `devices`. Run `devices --demo` without hardware.
+- Limit `doctor` counter directory totals to EFA and report `efa_devices`. Explicit `counters --device` selections now require a visible `device/driver` link to `efa`. If a container hides the link, run on the worker.
 - Compare visible NVIDIA GPU and EFA PCI paths and NUMA nodes with `topology`. Try `topology --demo` without hardware.
 - Inspect one Kubernetes container's GPU and EFA requests and DRA placement with the read-only `placement.py` example.
 - Detect `efa_rdm_mr_` registrations and the `efa_proto_` MR, message and RMA functions in libfabric 2.8.

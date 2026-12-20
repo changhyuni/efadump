@@ -1,4 +1,4 @@
-.TH EFADUMP 1 "December 19, 2026" "efadump" "User Commands"
+.TH EFADUMP 1 "December 20, 2026" "efadump" "User Commands"
 .SH NAME
 efadump \- trace AWS EFA call metadata or read saved event captures
 .SH SYNOPSIS
@@ -32,6 +32,10 @@ efadump \- trace AWS EFA call metadata or read saved event captures
 .br
 .B efadump explain nccl
 .RB [ \-\-json ]
+.br
+.B efadump devices
+.RB [ \-\-json ]
+.RB [ \-\-demo ]
 .br
 .B efadump topology
 .RB [ \-\-gpu
@@ -97,9 +101,22 @@ Read efadump/1 pcapng or classic pcap, or a list of paths (one per line).
 Use \- for stdin. Events are read in file order using embedded timestamps.
 .SH DIAGNOSTICS
 .TP
+.B devices
+List devices with a visible driver link to efa.
+Show the PCI ID, NUMA node, port number, reported state and counts
+of supported counter names. No GPU or tracing privileges are required.
+Use
+.B \-\-json
+for one efadump/devices/1 report with counter names or
+.B \-\-demo
+for a synthetic inventory. Missing metadata yields unknown.
+An unavailable inventory or no verified EFA devices returns nonzero.
+Port state alone cannot establish traffic.
+.TP
 .B doctor
-Show visible devices, kernel support and available MR symbol families for
-a selected PID or library. A visible symbol alone cannot establish use.
+Show the visible EFA device count, EFA counter directories, kernel support
+and available MR symbol families for a selected PID or library.
+A visible symbol alone cannot establish use.
 Use
 .B \-\-json
 to print one efadump/doctor/1 object with visibility and missing symbols.
@@ -135,6 +152,9 @@ Repeat
 or use
 .B \-\-all\-efa
 to discover devices bound to the EFA driver at startup.
+Both modes check driver links before each sweep.
+If a selected device lacks a visible link to efa, the command stops.
+Run on the worker when a container hides the driver links.
 Use \-\-port, \-\-interval and \-\-samples to override 1, 1s and 10.
 Use
 .B \-\-scope
@@ -218,6 +238,7 @@ efadump \-i demo \-c 2 'write and bytes >= 1MiB'
 efadump \-r job.pcapng \-ttt 'retry or error'
 efadump \-r job.pcapng \-v 'cq_err and prov_errno = 13'
 efadump explain nccl \-\-json < init.log
+efadump devices \-\-demo \-\-json
 efadump topology \-\-demo \-\-gpu 0000:1a:00.0
 efadump doctor \-\-lib ./libfabric.so \-\-expect\-fabric efa \-\-json
 efadump counters \-\-all\-efa \-\-scope both \-\-samples 3

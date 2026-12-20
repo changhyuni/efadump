@@ -29,6 +29,7 @@ const usage = "efadump v" + version + " | EFA event metadata, UTC\n" + `Usage:
   efadump -r FILE | -V FILELIST [options] [filter]
   efadump demo | hook | trace | read | convert [options] [filter]
   efadump explain nccl [--json] < initialization.log
+  efadump devices [--json] [--demo]
   efadump topology [--gpu PCI_ID] [--device RDMA_NAME|PCI_ID] [--json] [--demo]
   efadump doctor [--pid HOST_PID] [--lib FILE] [--symbols DEBUG_FILE]
                  [--expect-fabric efa|efa-direct] [--json]
@@ -85,6 +86,8 @@ func run(ctx context.Context, args []string, in io.Reader, dst, log io.Writer) e
 	}
 	cmd := args[0]
 	switch cmd {
+	case "devices":
+		return devices(args[1:], rdmaRoot, dst, log)
 	case "topology":
 		return topology(args[1:], "/sys", dst, log)
 	case "explain":
