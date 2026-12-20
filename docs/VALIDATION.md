@@ -4,7 +4,9 @@
 
 ## Test results
 
-The December 20, 2026 run passed 62 top-level Go tests, race detection, native C checks, 22 offline Kubernetes tests, sockets loopback, TShark replay and synthetic extcap capture. The device tests used simulated sysfs trees. Physical interface enumeration was restricted. Live EFA and Kubernetes tests remain open.
+The December 20, 2026 run passed 70 top-level Go tests, race detection, native C checks, 25 offline Kubernetes tests, sockets loopback, TShark replay and synthetic extcap capture. The device tests used simulated sysfs trees. Physical interface enumeration was restricted. Live EFA and Kubernetes tests remain open.
+
+The original [P5 issue log](https://github.com/aws/aws-ofi-nccl/issues/1134) produced `invalid_topology` with 32 NICs and group size zero in the detailed attempt. The [follow-up log](https://github.com/aws/aws-ofi-nccl/issues/1134#issuecomment-3950858976) produced `efa_sendrecv_fallback` for the affected stream. Two other streams lacked enough information to confirm selection. Tests used locally compiled shared objects with defined, hidden, weak and imported hwloc symbols. Process bindings and PCI discovery inside the affected image remain unverified.
 
 Replaying the published [two-node H200 log](https://github.com/NVIDIA/nccl/issues/1597) yielded two `efa_connect_failed` reports with `initialization=complete` and `error_after_init=true`. The [second connection failure](https://github.com/aws/aws-ofi-nccl/issues/663#issuecomment-2415742362) retained `initialization=unknown`. The [offline example](USAGE.md#diagnose-a-two-worker-efa-connection) uses synthetic input. Security group checks used fixtures and a stub AWS CLI. Live EC2 lookups and post-change message delivery remain unverified.
 
@@ -54,13 +56,15 @@ An explicit selection that includes an unverified adapter fails before any count
 
 ```bash
 ./bin/efadump topology --demo --json
-go test -count=1 -run 'Topology|PCIPath'
+go test -count=1 -run 'Topology|PCIPath|Placement|NCCL'
 make test-examples
 ```
 
 The demo has two GPUs and three adapters. The separate scale tests build synthetic sysfs and DRA inventories with eight GPUs and 32 adapters. Both enumerate 256 pairs. In these fixtures, 32 pairs share a PCIe root and 64 share a NUMA node in the host view. Selecting the last GPU and EFA by PCI ID returns exactly the corresponding host row. These counts describe the fixtures only.
 
 The tests also cover absent NUMA values, incomplete PCI paths, non-EFA adapters, replaced containers, incomplete pool generations and allocations limited to a single claim request.
+
+The [allocation examples](USAGE.md#check-an-efa-allocation-on-kubernetes) use synthetic ResourceSlices and claims. Two and ten recognized assignments both produced complete root coverage. The two-device case reported a minimum shortfall of eight for a target of ten and met a target of two. Ten assignments with eight unknown identities left the count unresolved. A stub kubectl tested the embedded helper. The archive test replays all six topology and allocation fixtures. No scheduler, real framework image or hardware throughput was tested.
 
 ### Provider symbol coverage
 
