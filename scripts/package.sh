@@ -16,7 +16,7 @@ name="efadump_${version}_linux_amd64"
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 root="$tmp/$name"
-mkdir -p "$root"/{bin,docs/assets,examples/efa-connect,examples/efa-topology,scripts,wireshark} dist
+mkdir -p "$root"/{bin,docs/assets,examples/efa-connect,examples/efa-topology,examples/efa-socket,scripts,wireshark} dist
 install -m 0755 bin/efadump "$root/bin/"
 install -m 0644 README.md CONTRIBUTING.md CHANGELOG.md SECURITY.md LICENSE NOTICE.txt "$root/"
 install -m 0644 ROADMAP.md MAINTAINERS.md GOVERNANCE.md CODE_OF_CONDUCT.md "$root/"
@@ -27,6 +27,7 @@ install -m 0644 scripts/install-wireshark.sh "$root/scripts/"
 install -m 0644 examples/{efadump-demo,sockets-loopback}.pcapng "$root/examples/"
 install -m 0644 examples/efa-connect/{nccl.txt,interfaces.json,before.json,after.json} "$root/examples/efa-connect/"
 install -m 0644 examples/efa-topology/{failed.txt,fallback.txt,rdma.txt,shortfall.json,unresolved.json,restored.json} "$root/examples/efa-topology/"
+install -m 0644 examples/efa-socket/{lookup.txt,mixed.txt,recovered.txt,check-pods.sh} "$root/examples/efa-socket/"
 awk -v v="$version" '/^## / {if (printing) exit; printing=($2==v); next} printing' CHANGELOG.md > "$tmp/notes.md"
 grep -q '[^[:space:]]' "$tmp/notes.md"
 tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --format=gnu \
@@ -56,6 +57,36 @@ tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --format=gnu \
     ./bin/efadump explain placement --expect-efa 10 < "$demo/shortfall.json" | grep -q minimum_shortfall=8
     ./bin/efadump explain placement --expect-efa 10 < "$demo/unresolved.json" | grep -q efa_identity_unresolved
     ./bin/efadump explain placement --expect-efa 10 < "$demo/restored.json" | grep -q efa_count_met
+    demo=examples/efa-socket
+    ./bin/efadump explain nccl < "$demo/lookup.txt" | grep -q net_plugin_not_found
+    rc=0
+    ./bin/efadump explain nccl --summary --require-efa < "$demo/mixed.txt" > "$tmp/mixed" 2> "$tmp/diagnostic" || rc=$?
+    test "$rc" = 1
+    grep -q 'efa_selected=1 socket_selected=1' "$tmp/mixed"
+    grep -q 'ofi_failure=cq_open attempts=1' "$tmp/mixed"
+    ./bin/efadump explain nccl --require-efa --summary < "$demo/recovered.txt" | grep -q 'efa_selected=2 socket_selected=0'
+    # Keep the Kubernetes example offline, including when a real kubeconfig is present.
+    mkdir "$tmp/mock"
+    cat > "$tmp/mock/kubectl" <<'EOF'
+#!/bin/sh
+case "$*" in
+    "logs -n training worker-0 -c trainer") cat examples/efa-socket/mixed.txt ;;
+    "logs -n training worker-1 -c trainer") cat examples/efa-socket/recovered.txt ;;
+    "logs -n training worker-2 -c trainer") cat examples/efa-socket/recovered.txt; exit 1 ;;
+    *) exit 2 ;;
+esac
+EOF
+    chmod 0755 "$tmp/mock/kubectl"
+    export PATH="$tmp/mock:$PATH"
+    bash "$demo/check-pods.sh" training trainer worker-1 > "$tmp/pass"
+    rc=0
+    bash "$demo/check-pods.sh" training trainer worker-0 worker-1 > "$tmp/both" 2> "$tmp/diagnostic" || rc=$?
+    test "$rc" = 1
+    grep -q 'socket_selected=1' "$tmp/both"
+    grep -q 'efa_selected=2' "$tmp/both"
+    if bash "$demo/check-pods.sh" training trainer worker-2 > "$tmp/truncated"; then
+        exit 1
+    fi
 )
 install -m 0644 "$tmp/$name.tar.gz" "$tmp/SHA256SUMS" "$tmp/notes.md" dist/
 echo "Built and tested dist/$name.tar.gz"

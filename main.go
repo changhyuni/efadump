@@ -28,7 +28,7 @@ const usage = "efadump v" + version + " | EFA event metadata, UTC\n" + `Usage:
   efadump -i demo|hook [options] [filter]
   efadump -r FILE | -V FILELIST [options] [filter]
   efadump demo | hook | trace | read | convert [options] [filter]
-  efadump explain nccl [--expect-efa N] [--framework FILE] [--json] < job.log
+  efadump explain nccl [--expect-efa N] [--require-efa] [--summary | --framework FILE] [--json] < job.log
   efadump explain placement --expect-efa N [--json] < placement.json
   efadump explain placement --expect-efa N --namespace NS --pod POD --container NAME [--json]
   efadump explain security-groups --interfaces FILE [--json] < groups.json
@@ -37,6 +37,7 @@ const usage = "efadump v" + version + " | EFA event metadata, UTC\n" + `Usage:
   efadump topology [--gpu PCI_ID] [--device RDMA_NAME|PCI_ID] [--json] [--demo]
   efadump doctor [--pid HOST_PID] [--lib FILE] [--symbols DEBUG_FILE]
                  [--expect-fabric efa|efa-direct] [--json]
+  efadump doctor --nccl-plugin FILE [--json]  (run inside the workload image)
   efadump counters (--device DEVICE ... | --all-efa) [--scope port|device|both]
                    [--port 1] [--interval 1s] [--samples 10] [--json]
 
@@ -183,11 +184,12 @@ func inspect(ctx context.Context, cmd string, args []string, dst, log io.Writer)
 	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 	fs.SetOutput(log)
 	var t target
-	var expect string
+	var expect, plugin string
 	var cfg counterConfig
 	o := &output{dst: dst}
 	if cmd == "doctor" {
 		targetFlags(fs, &t)
+		fs.StringVar(&plugin, "nccl-plugin", "", "inspect a trusted NET plugin in the current environment")
 		fs.StringVar(&expect, "expect-fabric", "", "require a complete efa or efa-direct reference symbol family")
 		fs.BoolVar(&o.json, "json", false, "print one JSON diagnostic report")
 	} else {
@@ -207,6 +209,21 @@ func inspect(ctx context.Context, cmd string, args []string, dst, log io.Writer)
 		return errors.New("invalid PID")
 	}
 	if cmd == "doctor" {
+		var checkPlugin, providerFlags bool
+		fs.Visit(func(f *flag.Flag) {
+			switch f.Name {
+			case "nccl-plugin":
+				checkPlugin = true
+			case "pid", "lib", "symbols", "expect-fabric":
+				providerFlags = true
+			}
+		})
+		if checkPlugin {
+			if providerFlags || plugin == "" {
+				return errors.New("use doctor --nccl-plugin FILE [--json] in the workload environment")
+			}
+			return doctorNCCL(plugin, o.json, dst)
+		}
 		return doctor(t, expect, o.json, dst)
 	}
 	if cfg.scope == "device" {

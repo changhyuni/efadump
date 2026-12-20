@@ -30,10 +30,15 @@ efadump \- trace AWS EFA call metadata or read saved event captures
 .IR fabric ]
 .RB [ \-\-json ]
 .br
+.B efadump doctor
+.BI \-\-nccl\-plugin " file"
+.RB [ \-\-json ]
+.br
 .B efadump explain nccl
 .RB [ \-\-expect\-efa
 .IR n ]
-.RB [ \-\-framework
+.RB [ \-\-require\-efa ]
+.RB [ \-\-summary " | " \-\-framework
 .IR file ]
 .RB [ \-\-json ]
 .br
@@ -148,6 +153,16 @@ require all 24 rdm or all 24 proto names for efa, or all 17 base names
 for efa-direct. Supply a PID or library. The command returns nonzero
 after reporting an unresolved or incomplete reference.
 .TP
+.B doctor \-\-nccl\-plugin
+Inspect a trusted NET plugin shared library in the workload environment.
+Show exported NET interface versions, a forced Socket setting and whether
+the file matches an explicit path or a library search candidate.
+The check uses the current environment and never loads the library.
+The loader cache and dependency resolution need separate verification.
+Use this option on its own or with
+.B \-\-json
+to print an efadump/nccl-plugin/1 report.
+.TP
 .B explain nccl
 Read NCCL INFO and WARN lines from stdin through the first failed collective.
 Check selection, initialization and subsequent connection errors separately.
@@ -163,8 +178,21 @@ This reads dynamic symbols without loading the library.
 Use one input per job or one
 process for unprefixed lines. With
 .B \-\-json
-print one record per observed stream and attempt.
-Exit status indicates parsing success. Check the finding for job diagnostics.
+print one record per observed stream and attempt by default.
+Socket interface enumeration alone cannot confirm network selection.
+Look for a NET plugin lookup failure or a completion queue error before
+the final network selection.
+Use
+.B \-\-summary
+for one report of selection counts and findings across attempts.
+This option excludes the framework check.
+By default, exit status indicates parsing success.
+With
+.B \-\-require\-efa
+return status 1 after printing the report if any observed attempt lacks
+confirmed EFA selection, has a recognized transport failure or fails
+the requested NIC minimum.
+EFA SENDRECV qualifies. Verify initialization and delivery separately.
 .TP
 .B explain placement
 Compare the minimum number of EFAs expected for one container with its
@@ -301,6 +329,8 @@ efadump \-i demo \-c 2 'write and bytes >= 1MiB'
 efadump \-r job.pcapng \-ttt 'retry or error'
 efadump \-r job.pcapng \-v 'cq_err and prov_errno = 13'
 efadump explain nccl \-\-json < job.log
+efadump explain nccl \-\-summary \-\-require\-efa < job.log
+efadump doctor \-\-nccl\-plugin ./libnccl\-net.so \-\-json
 efadump explain nccl \-\-expect\-efa 32 < job.log
 efadump explain placement \-\-expect\-efa 10 < placement.json
 efadump explain security-groups \-\-interfaces efas.json < groups.json

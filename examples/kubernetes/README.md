@@ -6,6 +6,27 @@ The manifests and event checks have offline tests. Live EFA, the optional contai
 
 If NCCL initializes on both workers and the first collective fails, follow the [two-worker EFA troubleshooting guide](../../docs/USAGE.md#diagnose-a-two-worker-efa-connection). It covers read-only EKS node lookup, security group checks and retesting.
 
+## Check NCCL logs by Pod
+
+Use this read-only check when a distributed job is slow or a new image might have changed the transport. Collect NCCL INFO logs from startup through the first collective. Use Bash and a trusted kubectl context with permission to read `pods/log`. Run from a built checkout or extracted archive. Replace the namespace, regular container and Pod names.
+
+```bash
+kubectl config current-context
+bash examples/efa-socket/check-pods.sh training trainer worker-0 worker-1
+```
+
+The script reads each current container log separately with `kubectl logs`. It prints the Pod name and a summary, then proceeds to the next Pod even if an earlier check failed. It exits with status 1 if any log retrieval or EFA check fails. It creates no resources and writes no raw log files. Keep the Pod names and any kubectl errors private.
+
+For the affected Pod, review individual attempts. Add `--previous` to `kubectl logs` to inspect a previous container after a restart. Avoid log tail limits that remove plugin startup messages.
+
+```bash
+set -o pipefail
+kubectl logs -n training worker-0 -c trainer |
+  ./bin/efadump explain nccl --json
+```
+
+Look for `net_plugin=not_found`, `ofi_failure=cq_open` or `socket_forced=true`. Follow the [diagnosis and retest steps](../../docs/USAGE.md#diagnose-nccl-socket-fallback). Check the number of observed streams against your expected workers and processes. Log rotation and missing prefixes can hide ranks.
+
 ## Inspect an existing GPU Pod
 
 For a quick count, specify the minimum EFA allocation for one container. Run from a trusted client with Python 3.9 or newer and kubectl. The example expects ten EFAs. Choose the workload's actual target, especially on shared workers.

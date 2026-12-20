@@ -12,6 +12,10 @@ Review the executable and any Lua plugin before installation. Run Wireshark as a
 
 ## Protect capture data
 
+Run `doctor --nccl-plugin FILE` as an ordinary user inside the intended workload environment. Use a trusted local ELF file. The check reads dynamic symbols and compares file identities for search candidates from the current process environment. It never loads a plugin, invokes a loader or reads another process's environment. The report omits paths and raw environment values.
+
+The optional `examples/efa-socket/check-pods.sh` script runs `kubectl logs` for each named Pod with the current context. It streams logs to the local parser. The output includes Pod names and may include kubectl errors. Keep it private. Avoid sharing unfiltered logs.
+
 Use `explain nccl --framework` only with a trusted ELF shared library. The command reads dynamic symbols locally without loading the library. It reports two export flags and omits the filename. Keep the library and original workload log private.
 
 With a namespace, Pod and container, `explain placement` runs an embedded Python helper and `kubectl get`. Use trusted Python 3 and kubectl executables, kubeconfig and credentials in the intended context. Kubernetes authentication plugins may run. The helper reads the Pod and, for explicit claims, its ResourceClaims and node-local ResourceSlices. It requests no Pod logs or exec access. The CLI omits resource names and PCI IDs. Protect raw placement snapshots because they contain PCI identifiers. Stdin mode runs without cluster access.

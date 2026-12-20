@@ -89,6 +89,22 @@ The first two adapters share NUMA node 0 with the GPU. Only `efa0` also shares a
 
 ## Check an NCCL job
 
+### Find Socket fallback
+
+An EFA provider can discover four NICs before NCCL selects Socket. Replay a mixed job and check its replacement without a cluster.
+
+```bash
+demo=examples/efa-socket
+./bin/efadump explain nccl --summary < "$demo/mixed.txt"
+./bin/efadump explain nccl --require-efa < "$demo/recovered.txt"
+```
+
+The mixed log has two attempts. One selected EFA and the other selected Socket after a completion queue error. Omit `--summary` for per-attempt checks. Use `--require-efa` to return a nonzero status if any observed attempt fails the EFA check.
+
+On Kubernetes, run `bash examples/efa-socket/check-pods.sh training trainer worker-0 worker-1` with your namespace, container and Pod names. See [Socket diagnostics](docs/USAGE.md#diagnose-nccl-socket-fallback) for loader checks and verification.
+
+### Check GPU grouping
+
 If a job discovers all expected NICs but cannot group them with GPUs, [check the topology and protocol](docs/USAGE.md#diagnose-an-empty-efa-topology-group). Try these synthetic EKS scenarios without a cluster.
 
 ```bash

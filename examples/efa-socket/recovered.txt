@@ -1,0 +1,10 @@
+worker:301:302 [0] NCCL INFO Bootstrap : Using eth0
+worker:301:302 [0] NCCL INFO NET/Plugin: Failed to find ncclNetPlugin_v9 symbol.
+worker:301:302 [0] NCCL INFO NET/Plugin: Loaded net plugin Libfabric (v8)
+worker:301:302 [0] NCCL INFO NET/OFI Selected provider is efa, fabric is efa (found 4 nics)
+worker:301:302 [0] NCCL INFO Using network Libfabric
+worker:301:302 [0] NCCL INFO comm 0x1 rank 0 - Init COMPLETE
+worker:401:402 [1] NCCL INFO Bootstrap : Using eth0
+worker:401:402 [1] NCCL INFO NET/OFI Selected provider is efa, fabric is efa (found 4 nics)
+worker:401:402 [1] NCCL INFO Using network Libfabric
+worker:401:402 [1] NCCL INFO comm 0x2 rank 1 - Init COMPLETE

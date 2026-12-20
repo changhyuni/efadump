@@ -4,7 +4,11 @@
 
 ## Test results
 
-The December 20, 2026 run passed 70 top-level Go tests, race detection, native C checks, 25 offline Kubernetes tests, sockets loopback, TShark replay and synthetic extcap capture. The device tests used simulated sysfs trees. Physical interface enumeration was restricted. Live EFA and Kubernetes tests remain open.
+The December 20, 2026 run passed 78 top-level Go tests, race detection, native C checks, 25 offline Kubernetes tests, sockets loopback, TShark replay and synthetic extcap capture. The device tests used simulated sysfs trees. Physical interface enumeration was restricted. Live EFA and Kubernetes tests remain open.
+
+The [NeMo RL excerpt](https://github.com/NVIDIA-NeMo/RL/issues/1973) produced `net_plugin_not_found` with an unknown final network. The [SageMaker log](https://github.com/aws/aws-ofi-nccl/issues/715#issuecomment-2505473753) produced seven Socket selections with `ofi_failure=cq_open` and one EFA selection. The [next log](https://github.com/aws/aws-ofi-nccl/issues/715#issuecomment-2516507725) produced 16 EFA selections. Eight had an explicit initialization completion marker. Selection alone cannot establish job success or a root cause.
+
+The [Socket examples](USAGE.md#diagnose-nccl-socket-fallback) use synthetic logs. The NET plugin tests use locally built shared objects, missing and hidden symbols, aliases and competing search paths. An archive test uses a stub kubectl to check mixed Pod results and a log read failure after partial output. No real NCCL plugin was loaded. The tests did not reproduce either workload image or measure throughput.
 
 The original [P5 issue log](https://github.com/aws/aws-ofi-nccl/issues/1134) produced `invalid_topology` with 32 NICs and group size zero in the detailed attempt. The [follow-up log](https://github.com/aws/aws-ofi-nccl/issues/1134#issuecomment-3950858976) produced `efa_sendrecv_fallback` for the affected stream. Two other streams lacked enough information to confirm selection. Tests used locally compiled shared objects with defined, hidden, weak and imported hwloc symbols. Process bindings and PCI discovery inside the affected image remain unverified.
 

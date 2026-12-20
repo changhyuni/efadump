@@ -1,0 +1,4 @@
+worker:101:102 [0] NCCL INFO Bootstrap : Using eth0
+worker:101:102 [0] NCCL INFO NET/Plugin: No plugin found (libnccl-net.so)
+worker:101:102 [0] NCCL INFO NET/Plugin: Using internal network plugin.
+worker:101:102 [0] NCCL INFO NET/Socket: Using [0]eth0

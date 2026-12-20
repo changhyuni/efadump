@@ -1,0 +1,12 @@
+worker:101:102 [0] NCCL INFO NET/Plugin: Failed to find ncclCollNetPlugin_v8 symbol.
+worker:201:202 [1] NCCL INFO Bootstrap : Using eth0
+worker:101:102 [0] NCCL INFO NET/OFI Initializing aws-ofi-nccl 1.11.0
+worker:201:202 [1] NCCL INFO NET/OFI Initializing aws-ofi-nccl 1.11.0
+worker:101:102 [0] NCCL INFO NET/OFI Selected Provider is efa (found 4 nics)
+worker:201:202 [1] NCCL INFO NET/OFI Selected Provider is efa (found 4 nics)
+worker:101:102 [0] NCCL WARN NET/OFI Couldn't open CQ. RC: -22, ERROR: Invalid argument
+worker:101:102 [0] NCCL WARN NET/OFI aws-ofi-nccl initialization failed
+worker:201:202 [1] NCCL INFO Using network AWS Libfabric
+worker:101:102 [0] NCCL INFO NET/Socket : Using [0]eth0
+worker:101:102 [0] NCCL INFO Using network Socket
+worker:101:103 [0] NCCL INFO Channel 00/0 : 0[0] -> 2[0] [send] via NET/Socket/0
