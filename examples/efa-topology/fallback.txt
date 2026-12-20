@@ -1,0 +1,6 @@
+worker:702:712 [0] NCCL INFO NET/OFI Selected provider is efa, fabric is efa-direct (found 32 nics)
+worker:702:712 [0] NCCL WARN NET/OFI Unexpected topo group size of 0 (minimum 1, maximum 4)
+worker:702:712 [0] NCCL WARN NET/OFI Caught exception in rdma_init: invalid topo group size
+worker:702:712 [0] NCCL INFO NET/OFI Selected provider is efa, fabric is efa (found 32 nics)
+worker:702:712 [0] NCCL INFO NET/OFI Using transport protocol SENDRECV
+worker:702:712 [0] NCCL INFO Using network Libfabric

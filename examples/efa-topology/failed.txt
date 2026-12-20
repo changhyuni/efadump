@@ -1,0 +1,4 @@
+worker:701:711 [0] NCCL INFO NET/OFI Using transport protocol RDMA (platform set)
+worker:701:711 [0] NCCL INFO NET/OFI Selected provider is efa, fabric is efa-direct (found 32 nics)
+worker:701:711 [0] NCCL WARN NET/OFI Unexpected topo group size of 0 (minimum 1, maximum 4)
+worker:701:711 [0] NCCL WARN NET/OFI Caught exception in plugin init: invalid topo group size
