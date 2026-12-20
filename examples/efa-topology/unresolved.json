@@ -1,0 +1,19 @@
+{
+  "schema": "efadump/placement/1",
+  "requests": {"vpc.amazonaws.com/efa": null, "nvidia.com/gpu": null},
+  "claims": 1,
+  "devices": [
+    {"kind": "efa", "pci": "0000:1a:01.0", "pcie_root": "pci0000:00"},
+    {"kind": "efa", "pci": "0000:1a:02.0", "pcie_root": "pci0000:00"},
+    {"kind": "gpu", "pci": "0000:1a:00.0", "pcie_root": "pci0000:00"}
+  ],
+  "unresolved_devices": 8,
+  "pairs": [
+    {"gpu": 2, "efa": 0, "pcie_root": "same"},
+    {"gpu": 2, "efa": 1, "pcie_root": "same"}
+  ],
+  "dra_root_coverage": "partial",
+  "process_visibility": "unknown",
+  "dra_net": {"allocated_devices": 10, "published_efa": 2, "unknown_efa4": 8},
+  "synthetic": true
+}

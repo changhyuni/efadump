@@ -1,0 +1,4 @@
+worker:703:713 [0] NCCL INFO NET/OFI Using transport protocol RDMA (platform set)
+worker:703:713 [0] NCCL INFO NET/OFI Selected provider is efa, fabric is efa-direct (found 32 nics)
+worker:703:713 [0] NCCL INFO Using network Libfabric
+worker:703:713 [0] NCCL INFO comm 0x1 rank 0 - Init COMPLETE

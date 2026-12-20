@@ -7,12 +7,16 @@ import re
 import subprocess
 import sys
 
-from lab import require
 
 GPU = "gpu.nvidia.com"
 NET = "dra.net"
 ROOT = "resource.kubernetes.io/pcieRoot"
 BUS = "resource.kubernetes.io/pciBusID"
+
+
+def require(ok, message):
+    if not ok:
+        raise SystemExit(message)
 
 
 def name(value):
@@ -49,7 +53,7 @@ def target(ns, pod, container):
         claim = name(direct[alias] or generated.get(alias))
         claims.setdefault(claim, set()).add(ref.get("request", ""))
     requested = {
-        key: resources.get("requests", {}).get(key)
+        key: resources.get("requests", {}).get(key, resources.get("limits", {}).get(key))
         for key in ("vpc.amazonaws.com/efa", "nvidia.com/gpu")
     }
     return meta["uid"], current["containerID"], name(spec["nodeName"]), claims, requested
@@ -75,8 +79,8 @@ def allocations(ns, pod, uid, claims):
     return sorted(devices)
 
 
-def find_device(items, node, driver, pool, device):
-    """Use only a complete latest pool generation with one exact device."""
+def pool_devices(items, node, driver, pool):
+    """Use the latest generation only when every slice is present exactly once."""
     group = [s for s in items if s["spec"].get("nodeName") == node
              and s["spec"]["driver"] == driver and s["spec"]["pool"]["name"] == pool]
     if not group:
@@ -88,13 +92,47 @@ def find_device(items, node, driver, pool, device):
         for s in group
     ):
         return None
-    matches = [d for s in group for d in s["spec"].get("devices", []) if d["name"] == device]
-    return matches[0].get("attributes") if len(matches) == 1 else None
+    devices = {}
+    for item in group:
+        for device in item["spec"].get("devices", []):
+            if device["name"] in devices:
+                return None
+            devices[device["name"]] = device.get("attributes") or {}
+    return devices
+
+
+def inventory(items, node, driver):
+    pools = {s["spec"]["pool"]["name"] for s in items
+             if s["spec"].get("nodeName") == node and s["spec"]["driver"] == driver}
+    return {pool: pool_devices(items, node, driver, pool) for pool in pools}
 
 
 def attribute(attrs, *keys):
     values = {attrs[k].get("string") for k in keys if k in attrs}
     return values.pop() if len(values) == 1 else None
+
+
+def unknown_efa4(attrs):
+    """Recognize the DRANET #444 signature without promoting it to a named EFA."""
+    def value(field):
+        return attribute(attrs, field, NET + "/" + field)
+
+    rdma = [attrs[k].get("bool") for k in ("rdma", NET + "/rdma") if k in attrs]
+    return (value("pciDevice") == "unknown" and value("pciVendor") == "Amazon.com, Inc."
+            and value("pciSubsystem") == "efa4" and bool(rdma) and all(v is True for v in rdma))
+
+
+def network_counts(pools, devices):
+    assigned = [(pool, device) for driver, pool, device in devices if driver == NET]
+    result = {"allocated_devices": len(assigned), "published_efa": None, "unknown_efa4": None}
+    # A missing pool can be a stale claim. Do not publish a misleading total.
+    if any(v is None for v in pools.values()) or any(device not in pools.get(pool, {})
+                                                     for pool, device in assigned):
+        return result
+    attrs = [a for by_name in pools.values() for a in by_name.values()]
+    result["published_efa"] = sum(identify(NET, a) is not None for a in attrs)
+    result["unknown_efa4"] = sum(unknown_efa4(a) for a in attrs)
+    return result
 
 
 def identify(driver, attrs):
@@ -125,15 +163,16 @@ def placement(ns, pod, container):
     before = target(ns, pod, container)
     uid, _, node, claims, requested = before
     devices = allocations(ns, pod, uid, claims)
-    inventory = {}
+    by_driver = {}
     resolved = []
     for driver, pool, device in devices:
         if driver not in (GPU, NET):
             continue
-        if driver not in inventory:
+        if driver not in by_driver:
             selector = f"spec.nodeName={node},spec.driver={driver}"
-            inventory[driver] = get("resourceslices", "--field-selector", selector)["items"]
-        attrs = find_device(inventory[driver], node, driver, pool, device)
+            items = get("resourceslices", "--field-selector", selector)["items"]
+            by_driver[driver] = inventory(items, node, driver)
+        attrs = (by_driver[driver].get(pool) or {}).get(device)
         info = identify(driver, attrs)
         if info:
             resolved.append(info)
@@ -153,11 +192,14 @@ def placement(ns, pod, container):
     if any(p["pcie_root"] != "unknown" for p in pairs):
         complete = len(resolved) == len(devices) and all(p["pcie_root"] != "unknown" for p in pairs)
         coverage = "complete" if complete else "partial"
-    return {
+    report = {
         "schema": "efadump/placement/1", "requests": requested, "claims": len(claims),
         "devices": resolved, "unresolved_devices": len(devices) - len(resolved),
         "pairs": pairs, "dra_root_coverage": coverage, "process_visibility": "unknown",
     }
+    if NET in by_driver:
+        report["dra_net"] = network_counts(by_driver[NET], devices)
+    return report
 
 
 def main():

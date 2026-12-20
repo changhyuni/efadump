@@ -191,6 +191,8 @@ The parser recognizes `Init START` and `Init COMPLETE` with communicator prefixe
 | Finding | Interpretation |
 | --- | --- |
 | `efa_selected` | Both Libfabric and EFA were selected. Verify message delivery separately. |
+| `efa_nic_shortfall` | EFA and Libfabric were selected with fewer NICs than the supplied minimum. Check allocation, device visibility and provider filters. |
+| `efa_sendrecv_fallback` | The RDMA path hit a topology error, then the same attempt selected EFA SENDRECV and Libfabric. Check the image and retest. |
 | `efa_connect_failed` | A service or proxy Connect warning appeared with EFA and Libfabric selected. If the network line is absent, a matching OFI completion error is also required. [Check the peers](#diagnose-a-two-worker-efa-connection). |
 | `efa_completion_error` | A request or null-context completion failed on the selected EFA transport. Review the provider error and peer health. |
 | `efa_security_group_warning` | The OFI plugin flagged a possible security group problem on an EFA attempt. Verify the actual attachments and rules. |
@@ -206,6 +208,84 @@ The optional flags `connect_error`, `ofi_completion_error`, `error_after_init` a
 The parser recognizes the [aws-ofi-nccl v1.21.0 warning](https://github.com/aws/aws-ofi-nccl/releases/tag/v1.21.0) only when its multiline banner immediately follows the OFI request error. Interleaved or reformatted messages can obscure the warning. A missing warning cannot rule out a configuration problem.
 
 The parser omits hostnames, process IDs and raw messages. Keep the original logs private. Input requires a recognized INFO or WARN line and allows up to 1,024 reports and lines shorter than 1 MiB. The JSON output is separate from the capture schema.
+
+### Diagnose an empty EFA topology group
+
+On an EKS P5 worker, aws-ofi-nccl found 32 NICs but could not group them with GPUs. A [later run](https://github.com/aws/aws-ofi-nccl/issues/1134#issuecomment-3950858976) selected SENDRECV on EFA. The [XLA investigation](https://github.com/openxla/xla/issues/39355) traced this incident to a bundled hwloc implementation that exported symbols and lacked PCI discovery. Other failures can produce the same warning.
+
+Replay three independent synthetic logs from the repository or archive.
+
+```bash
+demo=examples/efa-topology
+for run in failed fallback rdma; do
+  ./bin/efadump explain nccl --expect-efa 32 < "$demo/$run.txt"
+done
+```
+
+| Input | Finding | Evidence |
+| --- | --- | --- |
+| `failed.txt` | `invalid_topology` | The plugin found 32 NICs. The RDMA group size was zero and initialization failed. |
+| `fallback.txt` | `efa_sendrecv_fallback` | An EFA Direct selection and topology warning were followed by an EFA selection, SENDRECV and Libfabric in order. The log ends before initialization completes. |
+| `rdma.txt` | `efa_selected` | The plugin selected RDMA and EFA Direct. NCCL completed initialization. |
+
+For a real job, capture one process or a log with intact process prefixes. Include the plugin startup, NET warnings and first collective. Use a per-process target only when the plugin's NIC count is comparable to the intended allocation. Omit `--expect-efa` if that count is unknown.
+
+```bash
+set -o pipefail
+kubectl logs -n training worker-0 -c trainer |
+  ./bin/efadump explain nccl --expect-efa 32 --json
+```
+
+1. Check `nic_check`. A value of `below_expected` warrants a [container allocation check](#check-an-efa-allocation-on-kubernetes). Missing or contradictory EFA evidence yields `unknown`. The count applies to a single attempt. Never sum it across ranks.
+2. If `nic_check=met` and `topology_group_size=0`, compare `efadump devices` and `efadump topology` on the worker with the container's PCI view. A standalone hwloc tool can succeed while the training process resolves a different implementation.
+3. If the issue began after an image change, inspect the trusted framework library from that exact image. Repeat with the known-good image. Replace the path below.
+
+```bash
+./bin/efadump explain nccl --expect-efa 32 \
+  --framework /path/to/libtensorflow_framework.so.2 --json < job.log
+```
+
+`framework_exports` reports visible dynamic definitions of `hwloc_topology_init` and `hwloc_topology_load`. Imported functions do not count. An export is a reason to check runtime symbol resolution. This static check cannot prove which implementation was loaded or whether it can enumerate PCI devices.
+
+4. Test an image with the conflicting dependency isolated or corrected. Hold worker type, GPU placement, plugin build, rank count and message sizes constant. Confirm the intended `protocol`, initialization and a successful two-worker collective. Compare port counters and throughput with the known-good run.
+
+An explicit `protocol=sendrecv` alone does not establish fallback. `sendrecv_fallback=true` requires the ordered sequence above within one stream and attempt. It preserves the earlier group size and survives a subsequent connection error. A later `Init COMPLETE` confirms initialization only. SENDRECV can use EFA. NCCL Socket requires separate network selection evidence.
+
+### Check an EFA allocation on Kubernetes
+
+Use the minimum number of EFAs intended for **one container**. A shared worker can legitimately assign fewer EFAs than it advertises. The following synthetic snapshots model a separate [DRANET incident](https://github.com/kubernetes-sigs/dranet/issues/444).
+
+```bash
+demo=examples/efa-topology
+for state in shortfall unresolved restored; do
+  ./bin/efadump explain placement --expect-efa 10 < "$demo/$state.json"
+done
+```
+
+| Snapshot | Assigned network devices | Recognized EFAs | Finding |
+| --- | ---: | ---: | --- |
+| `shortfall.json` | 2 | 2 | `efa_allocation_shortfall` with `minimum_shortfall=8` |
+| `unresolved.json` | 10 | 2 | `efa_identity_unresolved`. Eight assignments remain unidentified. |
+| `restored.json` | 10 | 10 | `efa_count_met`. Verify process visibility and traffic separately. |
+
+Both the first and last snapshots have `dra_root_coverage=complete`. This describes the PCIe root comparisons for assigned devices. Try `--expect-efa 2` on the first snapshot to simulate a shared worker.
+
+For a running Pod, check the current context and pass all three names. The embedded Python 3.9+ helper uses `kubectl get` for the Pod, its referenced ResourceClaims and node-local ResourceSlices. It checks the container identity again at the end and stops if it changed. The overall lookup timeout is two minutes. No Pod exec, log access or cluster writes are required.
+
+```bash
+kubectl config current-context
+./bin/efadump explain placement --namespace training --pod worker-0 \
+  --container trainer --expect-efa 10 --json
+```
+
+Without the three names the command reads one `efadump/placement/1` snapshot up to 8 MiB from stdin. Use the [source helper](https://github.com/changhyuni/efadump/tree/main/examples/kubernetes#inspect-an-existing-gpu-pod) for individual GPU and EFA pairs. The aggregate `efadump/efa-allocation/1` report excludes PCI IDs. A zero exit status indicates successful analysis. Inspect `finding` before accepting the result.
+
+- `allocated_net` counts unique `dra.net` assignments referenced by the selected container. This is an upper bound on EFAs from those claims. `recognized_efa` requires the EFA product name. Missing or incomplete inventory can leave node counts unknown.
+- If `published_efa` meets the target but assignments fall short, inspect claim requests, DeviceClass selectors and sharing policy. If the published count is low, run `efadump devices` on the same worker and review DRANET discovery filters.
+- `unknown_efa4` counts node entries with the Amazon vendor, an unknown product name, subsystem `efa4` and RDMA enabled. A discovery filter can remove these entries before publication. A zero count cannot rule that out. Compare the driver image with the [PCI ID update](https://github.com/kubernetes-sigs/dranet/pull/443) and verify refreshed slices and a new test allocation before rolling out a change.
+- With the EFA device plugin, `efa_request_shortfall` or `request_only` describes the requested count, including the limit when the request is omitted. `mixed_evidence` keeps plugin and DRA counts separate. `insufficient_evidence` means the snapshot contains no usable EFA assignment or request.
+
+The inspector supports explicit DRA claims and node-local `resource.k8s.io/v1` slices. Check other drivers, implicit claims and process access separately. Recheck after rescheduling. See [EFA device management on EKS](https://docs.aws.amazon.com/eks/latest/userguide/device-management-efa.html).
 
 ### Diagnose a two-worker EFA connection
 

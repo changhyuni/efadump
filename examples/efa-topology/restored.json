@@ -1,0 +1,35 @@
+{
+  "schema": "efadump/placement/1",
+  "requests": {"vpc.amazonaws.com/efa": null, "nvidia.com/gpu": null},
+  "claims": 1,
+  "devices": [
+    {"kind": "efa", "pci": "0000:1a:01.0", "pcie_root": "pci0000:00"},
+    {"kind": "efa", "pci": "0000:1a:02.0", "pcie_root": "pci0000:00"},
+    {"kind": "efa", "pci": "0000:1a:03.0", "pcie_root": "pci0000:00"},
+    {"kind": "efa", "pci": "0000:1a:04.0", "pcie_root": "pci0000:00"},
+    {"kind": "efa", "pci": "0000:1a:05.0", "pcie_root": "pci0000:00"},
+    {"kind": "efa", "pci": "0000:1a:06.0", "pcie_root": "pci0000:00"},
+    {"kind": "efa", "pci": "0000:1a:07.0", "pcie_root": "pci0000:00"},
+    {"kind": "efa", "pci": "0000:1a:08.0", "pcie_root": "pci0000:00"},
+    {"kind": "efa", "pci": "0000:1a:09.0", "pcie_root": "pci0000:00"},
+    {"kind": "efa", "pci": "0000:1a:0a.0", "pcie_root": "pci0000:00"},
+    {"kind": "gpu", "pci": "0000:1a:00.0", "pcie_root": "pci0000:00"}
+  ],
+  "unresolved_devices": 0,
+  "pairs": [
+    {"gpu": 10, "efa": 0, "pcie_root": "same"},
+    {"gpu": 10, "efa": 1, "pcie_root": "same"},
+    {"gpu": 10, "efa": 2, "pcie_root": "same"},
+    {"gpu": 10, "efa": 3, "pcie_root": "same"},
+    {"gpu": 10, "efa": 4, "pcie_root": "same"},
+    {"gpu": 10, "efa": 5, "pcie_root": "same"},
+    {"gpu": 10, "efa": 6, "pcie_root": "same"},
+    {"gpu": 10, "efa": 7, "pcie_root": "same"},
+    {"gpu": 10, "efa": 8, "pcie_root": "same"},
+    {"gpu": 10, "efa": 9, "pcie_root": "same"}
+  ],
+  "dra_root_coverage": "complete",
+  "process_visibility": "unknown",
+  "dra_net": {"allocated_devices": 10, "published_efa": 10, "unknown_efa4": 0},
+  "synthetic": true
+}

@@ -31,6 +31,20 @@ efadump \- trace AWS EFA call metadata or read saved event captures
 .RB [ \-\-json ]
 .br
 .B efadump explain nccl
+.RB [ \-\-expect\-efa
+.IR n ]
+.RB [ \-\-framework
+.IR file ]
+.RB [ \-\-json ]
+.br
+.B efadump explain placement
+.BI \-\-expect\-efa " n"
+.RB [ \-\-namespace
+.I namespace
+.B \-\-pod
+.I pod
+.B \-\-container
+.IR container ]
 .RB [ \-\-json ]
 .br
 .B efadump explain security-groups
@@ -137,11 +151,33 @@ after reporting an unresolved or incomplete reference.
 .B explain nccl
 Read NCCL INFO and WARN lines from stdin through the first failed collective.
 Check selection, initialization and subsequent connection errors separately.
+Report an observed topology group size and an ordered retry from EFA Direct
+to EFA SENDRECV within one attempt.
+Use
+.B \-\-expect\-efa
+to compare each process's reported EFA NIC count with a positive minimum.
+Use
+.B \-\-framework
+with a trusted shared library to check for exported hwloc topology functions.
+This reads dynamic symbols without loading the library.
 Use one input per job or one
 process for unprefixed lines. With
 .B \-\-json
 print one record per observed stream and attempt.
 Exit status indicates parsing success. Check the finding for job diagnostics.
+.TP
+.B explain placement
+Compare the minimum number of EFAs expected for one container with its
+explicit DRA assignments or device plugin request.
+Read one efadump/placement/1 snapshot of at most 8 MiB from stdin.
+Alternatively, supply the namespace, Pod and container together to run
+the embedded Python 3 helper with kubectl get in the current context.
+This reads the running Pod and any referenced claims and relevant slices.
+PCIe root coverage and process visibility are separate from allocation.
+Use
+.B \-\-json
+to print one efadump/efa-allocation/1 object.
+Check the finding for a shortfall even when the command exits successfully.
 .TP
 .B explain security-groups
 Check each cross-worker pair of EFA interfaces for a shared security group
@@ -265,6 +301,8 @@ efadump \-i demo \-c 2 'write and bytes >= 1MiB'
 efadump \-r job.pcapng \-ttt 'retry or error'
 efadump \-r job.pcapng \-v 'cq_err and prov_errno = 13'
 efadump explain nccl \-\-json < job.log
+efadump explain nccl \-\-expect\-efa 32 < job.log
+efadump explain placement \-\-expect\-efa 10 < placement.json
 efadump explain security-groups \-\-interfaces efas.json < groups.json
 efadump devices \-\-demo \-\-json
 efadump topology \-\-demo \-\-gpu 0000:1a:00.0
