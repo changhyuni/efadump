@@ -4,7 +4,9 @@
 
 ## Test results
 
-The December 20, 2026 run passed 51 Go tests, race detection, native C checks, 22 offline Kubernetes tests, sockets loopback, TShark replay and synthetic extcap capture. The device tests used simulated sysfs trees. Physical interface enumeration was restricted. Live EFA and Kubernetes tests remain open.
+The December 20, 2026 run passed 62 top-level Go tests, race detection, native C checks, 22 offline Kubernetes tests, sockets loopback, TShark replay and synthetic extcap capture. The device tests used simulated sysfs trees. Physical interface enumeration was restricted. Live EFA and Kubernetes tests remain open.
+
+Replaying the published [two-node H200 log](https://github.com/NVIDIA/nccl/issues/1597) yielded two `efa_connect_failed` reports with `initialization=complete` and `error_after_init=true`. The [second connection failure](https://github.com/aws/aws-ofi-nccl/issues/663#issuecomment-2415742362) retained `initialization=unknown`. The [offline example](USAGE.md#diagnose-a-two-worker-efa-connection) uses synthetic input. Security group checks used fixtures and a stub AWS CLI. Live EC2 lookups and post-change message delivery remain unverified.
 
 The December 19, 2026 development run passed 46 Go tests, race detection, native C handler tests and 22 offline Kubernetes tests. TShark verified the EFA status labels against 12 synthetic CQ errors, including other providers and unknown codes. The local sockets workload completed nine registrations and nine closes. Synthetic symbols, simulated sysfs trees, sample NCCL messages and mocked Kubernetes responses exercise the diagnostics without verifying any physical device.
 
