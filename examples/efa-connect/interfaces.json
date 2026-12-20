@@ -1,0 +1,16 @@
+{
+  "NetworkInterfaces": [
+    {
+      "NetworkInterfaceId": "eni-00000001",
+      "InterfaceType": "efa",
+      "Attachment": {"InstanceId": "i-00000001", "Status": "attached"},
+      "Groups": [{"GroupId": "sg-00000001"}]
+    },
+    {
+      "NetworkInterfaceId": "eni-00000002",
+      "InterfaceType": "efa-only",
+      "Attachment": {"InstanceId": "i-00000002", "Status": "attached"},
+      "Groups": [{"GroupId": "sg-00000001"}]
+    }
+  ]
+}

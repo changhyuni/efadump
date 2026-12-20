@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 )
@@ -115,6 +116,101 @@ func TestNCCLRejectsInvalidInput(t *testing.T) {
 		err := run(context.Background(), []string{"explain", "nccl"}, strings.NewReader(in), &out, &log)
 		if err == nil || out.Len() > 0 || strings.Contains(err.Error()+log.String(), "confidential") {
 			t.Fatal(err, out.Len())
+		}
+	}
+}
+
+func TestNCCLConnectAfterInit(t *testing.T) {
+	data, err := os.ReadFile("examples/efa-connect/nccl.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := ncclReports(bytes.NewReader(data))
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("rows=%d err=%v", len(rows), err)
+	}
+	for i, r := range rows {
+		if r.Stream != i+1 || r.Attempt != 1 || r.Initialization != "complete" || r.Finding != "efa_connect_failed" ||
+			!r.ConnectError || !r.CompletionError || !r.AfterInit || r.GroupWarning || r.Provider != "efa" ||
+			r.Network != "libfabric" || r.NICs == nil || *r.NICs != 16 {
+			t.Fatalf("%+v", r)
+		}
+	}
+	human, _ := cli(t, data, "explain", "nccl")
+	output, _ := cli(t, data, "explain", "nccl", "--json")
+	for _, word := range []string{"worker-a", "711", "proxy.cc", "0x1"} {
+		if strings.Contains(output+human, word) {
+			t.Errorf("output contains %s", word)
+		}
+	}
+	if strings.Count(human, "error_after_init=true") != 2 || !strings.Contains(output, `"connect_error":true`) {
+		t.Fatal(output, human)
+	}
+}
+
+func TestNCCLRuntimeEvidence(t *testing.T) {
+	const complete = "NCCL INFO comm 0x4242 rank 1 - Init COMPLETE\n"
+	const connect = "NCCL WARN [Service thread] Error encountered progressing operation=Connect, res=3\n"
+	const proxy = "NCCL WARN [Proxy Service 3] Failed to execute operation Connect from rank 3, retcode 3\n"
+	const ofi = "NCCL WARN NET/OFI Operation with NULL context completed with error\n"
+	const banner = "\n************\n* This error indicates that the security group on either this instance or the peer instance\n"
+	const request = "NCCL WARN NET/OFI Request 0xabcdef (send) completed with error: err: 113, flags: 0, prov_errno: 15, strerror: private-secret\n"
+	const sel = selection + network
+	for _, tc := range []struct {
+		title, input, want string
+		late               bool
+	}{
+		{"completion only", sel + complete + ofi, "efa_completion_error", true},
+		{"connect only", sel + complete + proxy, "efa_connect_failed", true},
+		{"before complete", sel + connect + complete, "efa_connect_failed", false},
+		{"incomplete log with OFI", selection + ofi + proxy, "efa_connect_failed", false},
+		{"unattributed connect", selection + connect, "insufficient_evidence", false},
+		{"unrelated bootstrap", sel + complete + "NCCL WARN Bootstrap connection refused\n", "efa_selected", false},
+		{"unrelated operation", sel + strings.Replace(connect, "=Connect,", "=ConnectOther,", 1), "efa_selected", false},
+		{"unscoped test failure", sel + complete + "worker: Test NCCL failure all_reduce.cu:44\n", "efa_selected", false},
+		{"info only", sel + strings.Replace(connect, "WARN", "INFO", 1), "efa_selected", false},
+		{"socket", selection + "NCCL INFO Using network Socket\n" + connect, "socket_selected", false},
+		{"other provider", "NCCL INFO NET/OFI Selected provider is tcp\n" + network + connect + ofi, "other_transport", false},
+		{"topology wins", sel + "NCCL WARN NET/OFI Unexpected topo group size of 0\n" + connect, "invalid_topology", false},
+		{"conflict wins", sel + "NCCL INFO Using network Socket\n" + connect, "conflicting_evidence", false},
+		{"explicit banner", sel + complete + request + banner + connect, "efa_security_group_warning", true},
+		{"no cause from error code", sel + request, "efa_completion_error", false},
+		{"unrelated banner", sel + complete + ofi + banner, "efa_completion_error", true},
+		{"intervening text", sel + request + "unrelated\n" + banner, "efa_completion_error", false},
+		{"interleaved banner", sel + request + "other:1:2 [0] " + network + banner, "efa_completion_error", false},
+	} {
+		t.Run(tc.title, func(t *testing.T) {
+			rows, err := ncclReports(strings.NewReader(tc.input))
+			if err != nil || len(rows) == 0 {
+				t.Fatal(err)
+			}
+			r := rows[0]
+			if r.Finding != tc.want || r.AfterInit != tc.late || r.GroupWarning != (tc.want == "efa_security_group_warning") {
+				t.Fatalf("%+v", r)
+			}
+			out, log := cli(t, []byte(tc.input), "explain", "nccl", "--json")
+			if strings.Contains(out+log, "private-secret") || strings.Contains(out+log, "abcdef") {
+				t.Fatal("raw OFI warning leaked")
+			}
+		})
+	}
+}
+
+func TestNCCLRuntimeIsolation(t *testing.T) {
+	const a = "a:10:11 [0] "
+	const b = "b:10:11 [0] "
+	const c = "a:10:11 [1] "
+	const done = "NCCL INFO comm 0x1 rank 0 - Init COMPLETE\n"
+	const failure = "NCCL WARN [Service thread] Error encountered progressing operation=Connect, res=3\n"
+	log := a + selection + b + selection + c + selection + a + network + b + network + c + network + a + done + b + done + c + done +
+		"a:10:12 [0] " + failure + a + selection + a + network + a + done
+	rows, err := ncclReports(strings.NewReader(log))
+	if err != nil || len(rows) != 4 || !rows[0].AfterInit || rows[0].Finding != "efa_connect_failed" || rows[3].Attempt != 2 {
+		t.Fatal(rows, err)
+	}
+	for _, r := range rows[1:] {
+		if r.Finding != "efa_selected" || r.AfterInit || r.ConnectError || r.CompletionError || r.GroupWarning {
+			t.Fatalf("%+v", r)
 		}
 	}
 }

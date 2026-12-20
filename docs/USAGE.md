@@ -169,7 +169,7 @@ The inventory describes the visible PCI hierarchy. A container can see devices o
 
 ### Explain NCCL initialization
 
-Pipe one job's initialization log into the local parser. Try this synthetic example without a GPU, cluster or live probes.
+Pipe one job's log into the local parser. Include initialization and the first failing operation. Try this synthetic example without a GPU, cluster or live probes.
 
 ```bash
 printf '%s\n' \
@@ -190,7 +190,10 @@ The parser recognizes `Init START` and `Init COMPLETE` with communicator prefixe
 
 | Finding | Interpretation |
 | --- | --- |
-| `efa_selected` | Both the Libfabric network and the EFA provider were selected. Verify initialization and message delivery separately. |
+| `efa_selected` | Both Libfabric and EFA were selected. Verify message delivery separately. |
+| `efa_connect_failed` | A service or proxy Connect warning appeared with EFA and Libfabric selected. If the network line is absent, a matching OFI completion error is also required. [Check the peers](#diagnose-a-two-worker-efa-connection). |
+| `efa_completion_error` | A request or null-context completion failed on the selected EFA transport. Review the provider error and peer health. |
+| `efa_security_group_warning` | The OFI plugin flagged a possible security group problem on an EFA attempt. Verify the actual attachments and rules. |
 | `socket_selected` | NCCL explicitly selected Socket. A bootstrap socket alone does not qualify. |
 | `other_transport` | The log selected another network or provider. |
 | `invalid_topology`, `ofi_init_failed` | A recognized NET/OFI warning indicates a topology or initialization failure. Earlier provider selection can still be present. |
@@ -198,7 +201,60 @@ The parser recognizes `Init START` and `Init COMPLETE` with communicator prefixe
 
 JSON Lines output contains one record per observed attempt. The exit status describes parsing, so inspect `finding` and `initialization` for job results. A false `gdrdma_observed` or `gda_context_observed` means the corresponding marker was absent. A GDAKI context alone cannot establish traffic volume. Device-initiated work can bypass host probes.
 
+The optional flags `connect_error`, `ofi_completion_error`, `error_after_init` and `security_group_warning` appear in JSON only when observed. A late error preserves `initialization=complete`. Selection conflicts, initialization failures and explicit Socket selection retain their own findings. A generic collective failure without a matching NCCL stream cannot establish an EFA failure.
+
+The parser recognizes the [aws-ofi-nccl v1.21.0 warning](https://github.com/aws/aws-ofi-nccl/releases/tag/v1.21.0) only when its multiline banner immediately follows the OFI request error. Interleaved or reformatted messages can obscure the warning. A missing warning cannot rule out a configuration problem.
+
 The parser omits hostnames, process IDs and raw messages. Keep the original logs private. Input requires a recognized INFO or WARN line and allows up to 1,024 reports and lines shorter than 1 MiB. The JSON output is separate from the capture schema.
+
+### Diagnose a two-worker EFA connection
+
+In [NVIDIA NCCL #1597](https://github.com/NVIDIA/nccl/issues/1597), both workers initialized, then the first all-reduce failed. The [reporter confirmed recovery](https://github.com/NVIDIA/nccl/issues/1597#issuecomment-2643667730) after adding inbound and outbound security group self references. The following synthetic example models that sequence. Run it from the project or release directory without credentials.
+
+```bash
+demo=examples/efa-connect
+./bin/efadump explain nccl < "$demo/nccl.txt"
+./bin/efadump explain security-groups --interfaces "$demo/interfaces.json" < "$demo/before.json"
+./bin/efadump explain security-groups --interfaces "$demo/interfaces.json" < "$demo/after.json"
+```
+
+1. Both streams report `init=complete`, `error_after_init=true` and `efa_connect_failed`. Verify that the peer process stayed alive.
+2. The first snapshot gives `missing_self_rules` and `covered_pairs=0/1`. IPv4 CIDR permissions do not satisfy the [EFA security group requirement](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/efa-start-nccl.html).
+3. The second gives `self_rules_present` and `covered_pairs=1/1`. The rules match the requirement. Retest the transfer to verify delivery.
+
+#### Check two EC2 workers
+
+Use AWS CLI v2 with a trusted profile and region. Run as an ordinary user. For EKS, verify the current context and choose two running Pods from the failed job on different nodes. Replace the names below. Skip the Kubernetes lookups if you already know the two EC2 instance IDs.
+
+```bash
+kubectl config current-context
+node_a=$(kubectl get pod -n training worker-0 -o jsonpath='{.spec.nodeName}')
+node_b=$(kubectl get pod -n training worker-1 -o jsonpath='{.spec.nodeName}')
+id_a=$(kubectl get node "$node_a" -o jsonpath='{.spec.providerID}')
+id_b=$(kubectl get node "$node_b" -o jsonpath='{.spec.providerID}')
+./bin/efadump explain security-groups --instances "${id_a##*/},${id_b##*/}" --json
+```
+
+Only `--instances` runs the AWS CLI. It calls [DescribeNetworkInterfaces](https://docs.aws.amazon.com/cli/latest/reference/ec2/describe-network-interfaces.html) for the two specified instances and interface types `efa` and `efa-only`, then [DescribeSecurityGroups](https://docs.aws.amazon.com/cli/latest/reference/ec2/describe-security-groups.html) for the attached groups. It requires `ec2:DescribeNetworkInterfaces` and `ec2:DescribeSecurityGroups`. It keeps responses in memory, suppresses raw AWS CLI errors and makes no changes. The lookup has a 60-second timeout.
+
+For offline use, supply a complete `describe-network-interfaces` JSON response with `--interfaces` and pipe the complete `describe-security-groups` JSON response to stdin. Use the same account, region and collection window. Include every attached EFA group, both permission arrays and exactly two workers. Keep snapshots private. The size limit is 8 MiB per response. The checker accepts up to 256 EFA interfaces and 16 groups per interface. An AWS lookup accepts up to 256 distinct groups.
+
+#### Interpret the result
+
+Each cross-worker interface pair needs at least one shared security group with all-protocol (`-1`) rules referencing its own group ID in both directions. The checker ignores ordinary interfaces and allows additional unrelated groups. It examines all supplied EFA pairs, including ones a particular Pod might never use.
+
+| Finding | Next check |
+| --- | --- |
+| `no_shared_group` | Compare group attachments on the two EFA interfaces. |
+| `missing_self_ingress` | Look for an all-traffic inbound rule with the shared group as source. |
+| `missing_self_egress` | Look for an all-traffic outbound rule with the shared group as destination. |
+| `missing_self_rules` | Review both directions. A CIDR or another group does not count as a self reference. |
+| `split_self_rules` | The two directions appear in different groups. Check the workload's intended shared group. |
+| `self_rules_present` | Check peer progress, provider errors and port counters during a controlled transfer. |
+
+The `efadump/security-groups/1` report counts `covered_pairs` and `interface_pairs`. For a gap, `finding` describes the first uncovered pair. `first_gap.interface_indices` and `first_gap.shared_groups[].index` refer to zero-based positions in the two input arrays. AWS response order can change. Use local snapshots to inspect the exact indexed entries. By default the report omits resource IDs. With `--instances`, add `--show-ids` for the first uncovered pair’s interface and shared group IDs. Keep that output private. A zero exit status indicates successful analysis. Check the finding separately.
+
+If a rule is missing, review the intended workload group with its owner. Scope the source and destination to that group. Avoid opening public access. After an approved change, repeat the check with fresh data, then rerun the same two-node all-reduce with correctness checks. Compare port deltas on both workers. The [two-worker host-memory test](https://github.com/changhyuni/efadump/tree/main/examples/kubernetes) can help isolate transport issues from GPU work.
 
 ### Inspect port counters
 

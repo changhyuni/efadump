@@ -1,0 +1,11 @@
+{
+  "SecurityGroups": [{
+    "GroupId": "sg-00000001",
+    "IpPermissions": [
+      {"IpProtocol": "-1", "UserIdGroupPairs": [{"GroupId": "sg-00000001"}]}
+    ],
+    "IpPermissionsEgress": [
+      {"IpProtocol": "-1", "UserIdGroupPairs": [{"GroupId": "sg-00000001"}]}
+    ]
+  }]
+}

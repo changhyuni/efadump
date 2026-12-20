@@ -28,7 +28,9 @@ const usage = "efadump v" + version + " | EFA event metadata, UTC\n" + `Usage:
   efadump -i demo|hook [options] [filter]
   efadump -r FILE | -V FILELIST [options] [filter]
   efadump demo | hook | trace | read | convert [options] [filter]
-  efadump explain nccl [--json] < initialization.log
+  efadump explain nccl [--json] < job.log
+  efadump explain security-groups --interfaces FILE [--json] < groups.json
+  efadump explain security-groups --instances ID,ID [--show-ids] [--json]  (read-only AWS CLI v2)
   efadump devices [--json] [--demo]
   efadump topology [--gpu PCI_ID] [--device RDMA_NAME|PCI_ID] [--json] [--demo]
   efadump doctor [--pid HOST_PID] [--lib FILE] [--symbols DEBUG_FILE]
@@ -91,7 +93,19 @@ func run(ctx context.Context, args []string, in io.Reader, dst, log io.Writer) e
 	case "topology":
 		return topology(args[1:], "/sys", dst, log)
 	case "explain":
-		return explainNCCL(args[1:], in, dst, log)
+		if len(args) > 1 {
+			switch args[1] {
+			case "nccl":
+				return explainNCCL(args[2:], in, dst, log)
+			case "security-groups":
+				return explainSecurityGroups(ctx, args[2:], in, dst, log)
+			}
+		}
+		if len(args) == 2 && (args[1] == "--help" || args[1] == "-h") {
+			_, err := fmt.Fprint(dst, ncclUsage, groupUsage)
+			return err
+		}
+		return errors.New(strings.TrimSpace(ncclUsage + groupUsage))
 	case "help", "-h", "--help":
 		_, err := fmt.Fprint(dst, usage)
 		return err

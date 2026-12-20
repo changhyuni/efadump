@@ -4,6 +4,8 @@ Use one Pod to exercise memory registration (MR). Add a second worker to check m
 
 The manifests and event checks have offline tests. Live EFA, the optional container build and driver attachment still need verification on a test cluster. See the [local examples](../README.md) to try efadump without AWS.
 
+If NCCL initializes on both workers and the first collective fails, follow the [two-worker EFA troubleshooting guide](../../docs/USAGE.md#diagnose-a-two-worker-efa-connection). It covers read-only EKS node lookup, security group checks and retesting.
+
 ## Inspect an existing GPU Pod
 
 This optional check is independent of the host-memory lab below. It uses only `kubectl get` in the current context. It creates no resources, executes no commands inside the Pod and needs no access to Pod logs. Run from the repository root with Python 3.9 or newer. Replace the example namespace, Pod and regular container.

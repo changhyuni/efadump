@@ -12,6 +12,8 @@ Review the executable and any Lua plugin before installation. Run Wireshark as a
 
 ## Protect capture data
 
+Only `explain security-groups --instances` starts the AWS CLI. Run it as an ordinary user with a trusted AWS CLI v2 installation, profile and region. It needs only EC2 DescribeNetworkInterfaces and DescribeSecurityGroups. For offline use, keep both EC2 snapshots private. Reports use array indices and omit resource IDs by default. Keep live `--show-ids` output private. It identifies the first uncovered pair and its shared groups.
+
 Raw libfabric logs can contain addresses and transport keys. Pipe them directly to the parser. Avoid saving or forwarding the raw stream. The parser discards unrecognized lines, including unrelated diagnostics.
 
 Exported captures retain process IDs, timestamps, operation sizes, access flags and memory interface hints. Store them in a private directory and review the contents before sharing.

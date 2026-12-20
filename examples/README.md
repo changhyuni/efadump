@@ -6,6 +6,7 @@ Start with a saved capture. Move to a local workload to check libfabric, then us
 | --- | --- | --- |
 | Wireshark on any desktop | [Demo capture](efadump-demo.pcapng) | Two 1 MiB WRITE calls, one retry |
 | Linux x86-64 | [Replay a capture](#replay-a-capture) | One matching MR pair and four loopback completions |
+| Linux x86-64, no AWS access | [Diagnose an EFA connection](../docs/USAGE.md#diagnose-a-two-worker-efa-connection) | Initialization succeeds, Connect fails and the snapshots show missing self rules |
 | Linux with libfabric | [Run a local workload](#run-a-local-workload) | Nine loopback events and nine memory registrations |
 | Kubernetes with AWS EFA | [Run the lab](kubernetes/README.md) | One Pod for MR, two workers for message delivery |
 

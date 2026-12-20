@@ -33,6 +33,14 @@ efadump \- trace AWS EFA call metadata or read saved event captures
 .B efadump explain nccl
 .RB [ \-\-json ]
 .br
+.B efadump explain security-groups
+.RB ( \-\-interfaces
+.I file
+.RB | \-\-instances
+.I id,id
+.RB [ \-\-show\-ids ] )
+.RB [ \-\-json ]
+.br
 .B efadump devices
 .RB [ \-\-json ]
 .RB [ \-\-demo ]
@@ -127,12 +135,31 @@ for efa-direct. Supply a PID or library. The command returns nonzero
 after reporting an unresolved or incomplete reference.
 .TP
 .B explain nccl
-Read NCCL INFO and WARN lines from stdin. Check network and provider
-selection separately from initialization. Use one input per job or one
+Read NCCL INFO and WARN lines from stdin through the first failed collective.
+Check selection, initialization and subsequent connection errors separately.
+Use one input per job or one
 process for unprefixed lines. With
 .B \-\-json
 print one record per observed stream and attempt.
 Exit status indicates parsing success. Check the finding for job diagnostics.
+.TP
+.B explain security-groups
+Check each cross-worker pair of EFA interfaces for a shared security group
+that allows all traffic from itself and to itself.
+Use
+.B \-\-interfaces
+with a describe-network-interfaces JSON file and read describe-security-groups
+JSON from stdin. Both snapshots must cover the same two workers.
+Alternatively,
+.B \-\-instances
+with two comma-separated EC2 instance IDs invokes AWS CLI v2 for read-only
+lookups in the configured region. The first uncovered pair uses zero-based
+array indices. With live lookups,
+.B \-\-show\-ids
+also prints that pair's interface and shared group IDs. Keep them private. With
+.B \-\-json
+print one report. Check covered_pairs against interface_pairs.
+The check does not verify message delivery or modify AWS resources.
 .TP
 .B topology
 Compare visible NVIDIA GPUs and EFA devices using read-only sysfs data.
@@ -237,7 +264,8 @@ may extend beyond the observation window.
 efadump \-i demo \-c 2 'write and bytes >= 1MiB'
 efadump \-r job.pcapng \-ttt 'retry or error'
 efadump \-r job.pcapng \-v 'cq_err and prov_errno = 13'
-efadump explain nccl \-\-json < init.log
+efadump explain nccl \-\-json < job.log
+efadump explain security-groups \-\-interfaces efas.json < groups.json
 efadump devices \-\-demo \-\-json
 efadump topology \-\-demo \-\-gpu 0000:1a:00.0
 efadump doctor \-\-lib ./libfabric.so \-\-expect\-fabric efa \-\-json

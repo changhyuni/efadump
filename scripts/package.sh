@@ -16,7 +16,7 @@ name="efadump_${version}_linux_amd64"
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 root="$tmp/$name"
-mkdir -p "$root"/{bin,docs/assets,examples,scripts,wireshark} dist
+mkdir -p "$root"/{bin,docs/assets,examples/efa-connect,scripts,wireshark} dist
 install -m 0755 bin/efadump "$root/bin/"
 install -m 0644 README.md CONTRIBUTING.md CHANGELOG.md SECURITY.md LICENSE NOTICE.txt "$root/"
 install -m 0644 ROADMAP.md MAINTAINERS.md GOVERNANCE.md CODE_OF_CONDUCT.md "$root/"
@@ -25,6 +25,7 @@ install -m 0644 docs/assets/efadump.png "$root/docs/assets/"
 install -m 0644 wireshark/efadump.lua "$root/wireshark/"
 install -m 0644 scripts/install-wireshark.sh "$root/scripts/"
 install -m 0644 examples/{efadump-demo,sockets-loopback}.pcapng "$root/examples/"
+install -m 0644 examples/efa-connect/{nccl.txt,interfaces.json,before.json,after.json} "$root/examples/efa-connect/"
 awk -v v="$version" '/^## / {if (printing) exit; printing=($2==v); next} printing' CHANGELOG.md > "$tmp/notes.md"
 grep -q '[^[:space:]]' "$tmp/notes.md"
 tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --format=gnu \
@@ -43,6 +44,10 @@ tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --format=gnu \
     test "$(./bin/efadump -r examples/efadump-demo.pcapng --count 'write and retry')" = 1
     test "$(./bin/efadump -r examples/sockets-loopback.pcapng --count cq)" = 4
     ./bin/efadump -i demo -w - | cmp - examples/efadump-demo.pcapng
+    demo=examples/efa-connect
+    test "$(./bin/efadump explain nccl < "$demo/nccl.txt" | grep -c efa_connect_failed)" = 2
+    ./bin/efadump explain security-groups --interfaces "$demo/interfaces.json" < "$demo/before.json" | grep -q missing_self_rules
+    ./bin/efadump explain security-groups --interfaces "$demo/interfaces.json" < "$demo/after.json" | grep -q self_rules_present
 )
 install -m 0644 "$tmp/$name.tar.gz" "$tmp/SHA256SUMS" "$tmp/notes.md" dist/
 echo "Built and tested dist/$name.tar.gz"
