@@ -49,7 +49,7 @@ The CO-RE test reads `/sys/kernel/btf/vmlinux` or the x86-64 BTF file in `EFADUM
 
 ```bash
 ./bin/efadump devices --demo --json
-go test -count=1 -run 'Devices|Counters'
+go test -count=1 -run 'Devices|Counters' ./internal/host
 ```
 
 The demo lists three synthetic adapters. The third lacks device counter information. The mixed-driver test uses a CPU worker fixture with an EFA named `rdmap0s1`, a non-EFA adapter named `efa0` and a third device with a hidden driver link. Only `rdmap0s1` appears in the inventory and contributes to the directory counts in `doctor`.
@@ -60,7 +60,7 @@ An explicit selection that includes an unverified adapter fails before any count
 
 ```bash
 ./bin/efadump topology --demo --json
-go test -count=1 -run 'Topology|PCIPath|Placement|NCCL'
+go test -count=1 -run 'Topology|PCIPath|Placement|NCCL' ./...
 make test-examples
 ```
 

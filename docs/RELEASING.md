@@ -20,7 +20,7 @@ Defer publication for a known disclosure of sensitive capture data, a broken rep
 ## Prepare the version
 
 1. Choose a patch version for a compatible fix or a minor version for a feature. Document breaking changes and migration steps. Version the capture schema separately.
-2. Update `const version` in `main.go`, the README, the manual date and [validation results](VALIDATION.md). Add a section headed `## X.Y.Z` in [CHANGELOG.md](../CHANGELOG.md). Its text becomes the release notes.
+2. Update `const Current` in `internal/version/version.go`, the README, the manual date and [validation results](VALIDATION.md). Add a section headed `## X.Y.Z` in [CHANGELOG.md](../CHANGELOG.md). Its text becomes the release notes.
 3. Regenerate the demo to update the version in its pcapng header. Replace the example tag below with the proposed version.
 
 ```bash
