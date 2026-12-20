@@ -12,6 +12,10 @@ Review the executable and any Lua plugin before installation. Run Wireshark as a
 
 ## Protect capture data
 
+Use `explain nccl --framework` only with a trusted ELF shared library. The command reads dynamic symbols locally without loading the library. It reports two export flags and omits the filename. Keep the library and original workload log private.
+
+With a namespace, Pod and container, `explain placement` runs an embedded Python helper and `kubectl get`. Use trusted Python 3 and kubectl executables, kubeconfig and credentials in the intended context. Kubernetes authentication plugins may run. The helper reads the Pod and, for explicit claims, its ResourceClaims and node-local ResourceSlices. It requests no Pod logs or exec access. The CLI omits resource names and PCI IDs. Protect raw placement snapshots because they contain PCI identifiers. Stdin mode runs without cluster access.
+
 Only `explain security-groups --instances` starts the AWS CLI. Run it as an ordinary user with a trusted AWS CLI v2 installation, profile and region. It needs only EC2 DescribeNetworkInterfaces and DescribeSecurityGroups. For offline use, keep both EC2 snapshots private. Reports use array indices and omit resource IDs by default. Keep live `--show-ids` output private. It identifies the first uncovered pair and its shared groups.
 
 Raw libfabric logs can contain addresses and transport keys. Pipe them directly to the parser. Avoid saving or forwarding the raw stream. The parser discards unrecognized lines, including unrelated diagnostics.

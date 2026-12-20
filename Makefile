@@ -12,7 +12,7 @@ all: bin/efadump
 bpf/trace.o: bpf/trace.bpf.c bpf/metadata.h
 	$(CLANG) $(BPF_FLAGS) $(BPF_INCLUDES) -fdebug-prefix-map=$(CURDIR)=. -c $< -o $@
 
-bin/efadump: bpf/trace.o $(wildcard *.go) go.mod go.sum | bin
+bin/efadump: bpf/trace.o $(wildcard *.go) examples/kubernetes/placement.py go.mod go.sum | bin
 	CGO_ENABLED=0 $(GO) build -trimpath -buildvcs=false -o $@ .
 
 bin:

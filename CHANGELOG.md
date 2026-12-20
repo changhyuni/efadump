@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Identify an empty RDMA topology group and a subsequent EFA SENDRECV fallback in `explain nccl`. Compare NIC discovery with `--expect-efa` and inspect a trusted shared library with `--framework`.
+- Check container EFA counts with `explain placement --expect-efa N` using a placement snapshot or a read-only Kubernetes lookup. Report unresolved EFA4 identities separately from allocation shortfalls.
 - Report EFA connection failures and OFI completion errors in `explain nccl`, including failures after initialization. Use `explain security-groups` to check two workers against EC2 snapshots or opt into read-only AWS CLI lookups.
 
 - List EFA adapters, PCI IDs, NUMA nodes, port states and visible counter names with `devices`. Run `devices --demo` without hardware.

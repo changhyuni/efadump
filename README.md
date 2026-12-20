@@ -89,6 +89,19 @@ The first two adapters share NUMA node 0 with the GPU. Only `efa0` also shares a
 
 ## Check an NCCL job
 
+If a job discovers all expected NICs but cannot group them with GPUs, [check the topology and protocol](docs/USAGE.md#diagnose-an-empty-efa-topology-group). Try these synthetic EKS scenarios without a cluster.
+
+```bash
+demo=examples/efa-topology
+./bin/efadump explain nccl --expect-efa 32 < "$demo/failed.txt"
+./bin/efadump explain nccl --expect-efa 32 < "$demo/fallback.txt"
+./bin/efadump explain placement --expect-efa 10 < "$demo/shortfall.json"
+```
+
+The first two runs find 32 NICs and an empty topology group. Only the second selects EFA SENDRECV after the error. The separate [allocation example](docs/USAGE.md#check-an-efa-allocation-on-kubernetes) finds a container short by at least eight EFAs despite complete PCIe root information.
+
+### Check a connection failure
+
 Keep the log through the first failed collective. A worker can select EFA, finish initialization and then fail to connect to its peer.
 
 ```bash
