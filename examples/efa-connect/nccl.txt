@@ -1,0 +1,10 @@
+worker-a:711:712 [0] NCCL INFO NET/OFI Selected provider is efa (found 16 nics)
+worker-b:811:812 [0] NCCL INFO NET/OFI Selected provider is efa (found 16 nics)
+worker-a:711:712 [0] NCCL INFO Using network Libfabric
+worker-b:811:812 [0] NCCL INFO Using network Libfabric
+worker-a:711:712 [0] NCCL INFO ncclCommInitRank comm 0x1 rank 0 nranks 2 - Init COMPLETE
+worker-b:811:812 [0] NCCL INFO ncclCommInitRank comm 0x2 rank 1 nranks 2 - Init COMPLETE
+worker-a:711:716 [0] NCCL WARN NET/OFI Operation with NULL context completed with error
+worker-b:811:816 [0] NCCL WARN NET/OFI Operation with NULL context completed with error
+worker-a:711:717 [0] proxy.cc:42 NCCL WARN [Service thread] Error encountered progressing operation=Connect, res=3, closing connection
+worker-b:811:817 [0] proxy.cc:42 NCCL WARN [Service thread] Error encountered progressing operation=Connect, res=3, closing connection
