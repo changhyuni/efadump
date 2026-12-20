@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Report EFA connection failures and OFI completion errors in `explain nccl`, including failures after initialization. Use `explain security-groups` to check two workers against EC2 snapshots or opt into read-only AWS CLI lookups.
+
 - List EFA adapters, PCI IDs, NUMA nodes, port states and visible counter names with `devices`. Run `devices --demo` without hardware.
 - Limit `doctor` counter directory totals to EFA and report `efa_devices`. Explicit `counters --device` selections now require a visible `device/driver` link to `efa`. If a container hides the link, run on the worker.
 - Compare visible NVIDIA GPU and EFA PCI paths and NUMA nodes with `topology`. Try `topology --demo` without hardware.
