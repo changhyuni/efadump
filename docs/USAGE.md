@@ -4,7 +4,16 @@
 
 ## Installation
 
-The CLI runs on Linux x86-64. You can open the [sample capture](../examples/efadump-demo.pcapng) directly in Wireshark on any supported desktop.
+Live capture runs on Linux x86-64. Replay, conversion, filtering and log analysis also run on macOS with Intel or Apple Silicon. You can open the [sample capture](../examples/efadump-demo.pcapng) directly in Wireshark on any supported desktop.
+
+**With Go 1.23 or later.** The development build embeds a Linux x86-64 CO-RE object and the Kubernetes placement helper. It needs no Clang installation or local BPF headers. Pin a reviewed commit in place of `main` for reproducible installs.
+
+```bash
+go install github.com/changhyuni/efadump/cmd/efadump@main
+efadump -i demo --count 'write and retry'
+```
+
+Expect `1`. The executable is installed in `GOBIN` or the default Go bin directory. Replace `./bin/efadump` below with its installed path. On a Mac, run `make` in a checkout for a local offline CLI. The optional Linux extcap installer is separate.
 
 **From source.** Install Go 1.23 or later. On Debian or Ubuntu, run the following from the repository root.
 
@@ -19,11 +28,14 @@ The last step installs `efadump` and its [manual](efadump.1) for the current use
 **From a release archive.** Download the archive and `SHA256SUMS` from the same release. Verify the checksum before extracting the archive.
 
 ```bash
-sha256sum -c SHA256SUMS
-tar -xzf efadump_0.4.0_linux_amd64.tar.gz
-cd efadump_0.4.0_linux_amd64
+name=efadump_0.5.0_linux_amd64
+grep -F "  $name.tar.gz" SHA256SUMS | sha256sum -c -
+tar -xzf "$name.tar.gz"
+cd "$name"
 ./bin/efadump --version
 ```
+
+For macOS, use `darwin_arm64` or `darwin_amd64` in the name and `shasum -a 256 -c -` for verification. While a release is under review, successful [main builds](https://github.com/changhyuni/efadump/actions/workflows/ci.yml) provide an `efadump-preview` artifact. Follow your organization's software distribution policy.
 
 ## Capture
 
@@ -51,11 +63,11 @@ Run `./bin/efadump -D` to list sources. Pass a name or its number to `-i`. Run `
 | --- | --- | --- |
 | `1 driver` | Memory region (MR) registration and deregistration | EFA driver, kernel BTF and kprobe cookies |
 | `2 ofi` | Selected libfabric EFA provider returns | Kernel BTF, uprobe.multi and matching symbols |
-| `3 both` | Driver and provider events for the same PID | Both sets of requirements |
+| `3 both` | Driver and provider events for the selected host PIDs | Both sets of requirements |
 | `4 hook` | Libfabric trace lines and completion queue (CQ) entries | A workload started with the trace hook |
 | `5 demo` | Six synthetic events | CLI only |
 
-`-i any` selects both live layers for one PID. The equivalent subcommand is `trace --layer both`. Without a layer, `trace` defaults to `driver`.
+`-i any` selects both live layers for the selected PIDs. The equivalent subcommand is `trace --layer both`. Without a layer, `trace` defaults to `driver`.
 
 ### List EFA devices
 
@@ -101,6 +113,27 @@ sudo ./bin/efadump -i both --pid "$PID" --duration 30s -B 8192 -c 100 'mr or wri
 
 For a resolved library, `doctor` lists `reg`, `regv` and `regattr` for each MR symbol family. A library can contain several families. A visible function can still be unused by the workload. See [single-node validation](VALIDATION.md#single-node) to test the selected fabric.
 
+### Select training processes
+
+Use only processes you are authorized to inspect. Start a driver trace before the job begins registering buffers. The Linux `comm` field is an exact task name of up to 15 bytes. A discovery timeout is separate from the capture duration.
+
+```bash
+sudo ./bin/efadump -i driver --comm all_reduce_perf --wait --wait-timeout 60s \
+  --duration 45s --mr-summary
+sudo ./bin/efadump -i driver --pid 12345 --pid 12346 --duration 15s --mr-summary
+```
+
+One name match is expected by default. Multiple matches stop discovery. For multiple ranks in the same container, use the exact unified cgroup path from the `0::` line of `/proc/PID/cgroup` in the tracing namespace. Set the expected rank count explicitly.
+
+```bash
+sudo ./bin/efadump -i driver --comm all_reduce_perf --cgroup /training/worker-a \
+  --expect-pids 8 --wait --wait-timeout 60s --duration 45s --mr-summary
+```
+
+The selector takes one snapshot. It checks identity before attachment and never follows new processes or restarts. For OFI it waits for a visible mapped library when `--wait` is set. Discovery is best effort. The first registration can happen before attachment. Use a workload barrier and wait for each `tracing host pid=` line when full initialization coverage matters.
+
+Select up to 16 PIDs. Each target has independent probes, maps, a ring of `-B` KiB and its own capture interval. The combined ring limit is 256 MiB. Measure tracing overhead. Output follows arrival order across ranks. Filter by PID before comparing timings. A setup failure stops the group. On verifier rejection, add `-vv` to print the full available log to stderr. Keep diagnostics private.
+
 ### Check provider symbols
 
 Run the first command for a host inventory. To check an image before a job, set `LIB` to the path of an x86-64 libfabric or EFA provider shared library. For a running process, use the host PID. All three checks run without attaching probes.
@@ -128,6 +161,8 @@ By default, missing functions are advisory. With `--expect-fabric`, the command 
 
 The optional `cache` family covers three MR functions. These reference sets describe [two tested builds](VALIDATION.md#provider-symbol-coverage). Other versions, inlining or stripping can change visibility. For a stripped image, add `--symbols "$DEBUG_FILE"` with a matching GNU build ID or try a separate trace hook run. Check the active fabric, successful attachment and observed returns separately.
 
+For a stripped provider, `doctor` prints a GNU build ID in text mode when available. efadump checks `/usr/lib/debug/.build-id/xx/rest.debug` locally, validates the ID against the mapped image and gives an explicit `--symbols` file precedence. It never downloads debug data. If your organization runs an approved debuginfod service, use `debuginfod-find debuginfo BUILD_ID` separately and pass the returned file to `--symbols`. A zero symbol count means missing coverage. Try the [Kubernetes hook procedure](https://github.com/changhyuni/efadump/tree/main/examples/kubernetes#trace-a-stripped-provider).
+
 ### Read a trace hook
 
 When you can restart a workload, use `FI_HOOK=trace` to read supported libfabric records. This local example uses the sockets test program built from source with `make bin/loopback`. It requires the libfabric development package, the sockets provider and trace hook support.
@@ -142,6 +177,13 @@ env -u FI_LOG_LOCATION -u FI_LOG_SUBSYS -u FI_LOG_PROV \
 Pipe the raw stream directly to the parser. It may contain addresses and transport keys. The parser discards unrelated diagnostics. Check the workload exit status separately. For EFA, `hook` defaults to `--provider efa`. In hook mode `--pid` refers to the PID in the log.
 
 ### Compare GPU and EFA placement
+
+```bash
+./bin/efadump topology --summary
+./bin/efadump topology --demo --summary --json
+```
+
+The summary lists each GPU once. It prefers a shared PCIe bridge, then a shared root and finally a known NUMA match. Within the same PCIe class it minimizes visible bridge hops and retains all ties. An empty list means no locality evidence. This describes the visible paths. It cannot establish the NIC that NCCL used or the fastest path.
 
 Use `topology` on the worker hosting the job. It reads Linux sysfs once without attaching probes. It requires no CUDA library, NVIDIA utility or Kubernetes client. Try the first command without hardware. For the last two commands, replace the example identifiers with values from the worker.
 
@@ -184,7 +226,9 @@ set -o pipefail
 kubectl logs -n training worker-0 -c trainer | ./bin/efadump explain nccl --json
 ```
 
-The parser groups standard `host:pid:tid [device]` lines by host, PID and local device. Threads share a stream. Stream numbers are local to this input. Bare `NCCL INFO` and `NCCL WARN` lines share a single stream, so feed them one process at a time. Avoid interleaved communicators and concatenated runs. Unrecognized prefixes are skipped.
+The parser removes Open MPI `[job,rank]<stdout>:` and `[job,rank]<stderr>:` tags, including multiple tagged records on a line. It uses the job and rank for tagged lines without a host prefix. It cannot restore bytes lost to arbitrary interleaving.
+
+The parser groups standard `host:pid:tid [device]` lines by host, PID and local device. Threads share a stream. Stream numbers are local to this input. Untagged bare `NCCL INFO` and `NCCL WARN` lines share a single stream, so feed them one process at a time. Avoid interleaved communicators and concatenated runs. Unrecognized prefixes are skipped.
 
 The parser recognizes `Init START` and `Init COMPLETE` with communicator prefixes such as `ncclCommInitRank` and `[Rank 0] ncclCommInitRank`. After a completed attempt, the next explicit network or provider selection starts a new attempt even if it precedes `Init START`. An earlier EFA selection does not carry over.
 
@@ -193,6 +237,7 @@ The parser recognizes `Init START` and `Init COMPLETE` with communicator prefixe
 | `efa_selected` | Both Libfabric and EFA were selected. Verify message delivery separately. |
 | `efa_nic_shortfall` | EFA and Libfabric were selected with fewer NICs than the supplied minimum. Check allocation, device visibility and provider filters. |
 | `efa_sendrecv_fallback` | The RDMA path hit a topology error, then the same attempt selected EFA SENDRECV and Libfabric. Check the image and retest. |
+| `efa_rail_mismatch` | The peer advertised a different number of data or control rails. [Compare both workers](#diagnose-a-rail-mismatch). |
 | `efa_connect_failed` | A service or proxy Connect warning appeared with EFA and Libfabric selected. If the network line is absent, a matching OFI completion error is also required. [Check the peers](#diagnose-a-two-worker-efa-connection). |
 | `efa_completion_error` | A request or null-context completion failed on the selected EFA transport. Review the provider error and peer health. |
 | `efa_security_group_warning` | The OFI plugin flagged a possible security group problem on an EFA attempt. Verify the actual attachments and rules. |
@@ -209,7 +254,15 @@ The optional flags `connect_error`, `ofi_completion_error`, `error_after_init` a
 
 The parser recognizes the [aws-ofi-nccl v1.21.0 warning](https://github.com/aws/aws-ofi-nccl/releases/tag/v1.21.0) only when its multiline banner immediately follows the OFI request error. Interleaved or reformatted messages can obscure the warning. A missing warning cannot rule out a configuration problem.
 
-The parser omits hostnames, process IDs and raw messages. Keep the original logs private. Input requires a recognized INFO or WARN line and allows up to 1,024 reports and lines shorter than 1 MiB. The JSON output is separate from the capture schema.
+By default the parser omits hostnames, process IDs and raw messages. For local debugging, `--json --show-stream-key` emits `stream_key` as `host:pid[device]` when available. This option is incompatible with `--summary`. Protect this output.
+
+When other streams have transport or initialization evidence, the parser ignores entire streams containing only unrelated diagnostics. Partial provider selections, explicit initialization attempts, connection failures and Socket selections still count. A file with only fragments fails `--require-efa`. A passing check does not establish that every expected rank was logged. Compare the stream count with the launch plan. Keep the original logs private. Input requires a recognized INFO or WARN line and allows up to 1,024 reports and lines shorter than 1 MiB. The JSON output is separate from the capture schema.
+
+### Diagnose a rail mismatch
+
+When EFA reports a different number of remote rails, `explain nccl` records the first discrepancy per attempt under `rail_mismatch`. Inspect `kind`, `device`, `expected` and `observed`. Data and control rails can fail independently. `--require-efa` fails even if the network selection succeeded.
+
+Compare NIC groups, per-container device visibility and aws-ofi-nccl versions on both workers. The plugin's device index can represent a group of NICs. Compare like groups across peers before changing settings. See the [multi-rail issue](https://github.com/NVIDIA/nccl/issues/1913).
 
 ### Diagnose NCCL Socket fallback
 
@@ -240,7 +293,7 @@ kubectl logs -n training worker-0 -c trainer |
   ./bin/efadump explain nccl --summary --require-efa --json
 ```
 
-`--summary` emits one report for the input. The four selection counts are `efa_selected`, `socket_selected`, `other_selected` and `unconfirmed`. They count attempts, so a retry in one process can contribute more than once. The parser accepts both `Libfabric` and `AWS Libfabric` with an explicit EFA provider. An earlier provider selection can coexist with a later Socket selection. A channel route alone leaves the overall selection unconfirmed.
+`--summary` emits one report for the input, with suggested next checks grouped by finding. JSON uses the `checks` object. The four selection counts are `efa_selected`, `socket_selected`, `other_selected` and `unconfirmed`. They count attempts, so a retry in one process can contribute more than once. The parser accepts both `Libfabric` and `AWS Libfabric` with an explicit EFA provider. An earlier provider selection can coexist with a later Socket selection. A channel route alone leaves the overall selection unconfirmed.
 
 `--require-efa` prints the full result before returning status 1 if any observed attempt fails the check. Each attempt needs `efa_selected` or `efa_sendrecv_fallback` as its finding, no OFI initialization or queue failure and a confirmed minimum if `--expect-efa N` is set. A connection error can therefore count as both an EFA selection and a failed check. `efa_checks_failed` reports that count even without the exit-status option. Use `--framework` with per-attempt output only.
 
@@ -248,7 +301,7 @@ This check cannot detect missing processes, prove that initialization completed 
 
 #### Identify the failure stage
 
-Omit `--summary` to see the evidence and suggested check for each attempt.
+Omit `--summary` to see the evidence and check for each attempt.
 
 | Evidence | Action |
 | --- | --- |
@@ -386,6 +439,17 @@ Only `--instances` runs the AWS CLI. It calls [DescribeNetworkInterfaces](https:
 
 For offline use, supply a complete `describe-network-interfaces` JSON response with `--interfaces` and pipe the complete `describe-security-groups` JSON response to stdin. Use the same account, region and collection window. Include every attached EFA group, both permission arrays and exactly two workers. Keep snapshots private. The size limit is 8 MiB per response. The checker accepts up to 256 EFA interfaces and 16 groups per interface. An AWS lookup accepts up to 256 distinct groups.
 
+#### Check from AWS CloudShell
+
+If the worker has no AWS credentials or a laptop cannot reach EC2, use an approved [AWS CloudShell](https://docs.aws.amazon.com/cloudshell/latest/userguide/working-with-aws-cli.html) session in the workers' Region. Confirm the console identity has permission for `ec2:DescribeNetworkInterfaces` and `ec2:DescribeSecurityGroups`. Use an approved build of efadump there. Replace both example instance IDs.
+
+```bash
+aws configure get region || printenv AWS_REGION
+efadump explain security-groups --instances i-0123456789abcdef0,i-0fedcba9876543210 --json
+```
+
+The command is read-only. Keep credentials in the authorized session. The offline checker also accepts previously approved EC2 snapshots. A timeout or missing permission leaves the rule check unresolved.
+
 #### Interpret the result
 
 Each cross-worker interface pair needs at least one shared security group with all-protocol (`-1`) rules referencing its own group ID in both directions. The checker ignores ordinary interfaces and allows additional unrelated groups. It examines all supplied EFA pairs, including ones a particular Pod might never use.
@@ -404,6 +468,18 @@ The `efadump/security-groups/1` report counts `covered_pairs` and `interface_pai
 If a rule is missing, review the intended workload group with its owner. Scope the source and destination to that group. Avoid opening public access. After an approved change, repeat the check with fresh data, then rerun the same two-node all-reduce with correctness checks. Compare port deltas on both workers. The [two-worker host-memory test](https://github.com/changhyuni/efadump/tree/main/examples/kubernetes) can help isolate transport issues from GPU work.
 
 ### Inspect port counters
+
+To watch total transmit and receive throughput in decimal GB/s with error counts, select only the counters you need.
+
+```bash
+./bin/efadump counters --all-efa --interval 1s --samples 30 --sum --gb-per-sec \
+  --fields tx_bytes,rx_bytes,retrans_pkts,rx_drops,unresponsive_remote_events
+./bin/efadump counters --all-efa --scope device --fields reg_mr_err,create_cq_err --nonzero
+```
+
+`--fields` restricts sysfs reads. `--nonzero` hides zero deltas while keeping reset and missing indicators. `--gb-per-sec` converts byte counters to decimal GB/s in text. JSON keeps raw deltas and adds `gb_per_sec`. `--sum` adds the individual measured rates per sweep and keeps port and device scopes separate. Each total includes the selected device count and window bounds. Missing or reset fields suppress that total. Check cache warnings before using rates. A device command counter can include the cost of sampling itself.
+
+Compare TX and RX separately over the same interval. NCCL bus bandwidth describes a collective and cannot be equated with an individual interface's throughput. In a Pod, inaccessible counters can reflect the network namespace, sysfs visibility or driver support. See [Kubernetes counter visibility](https://github.com/changhyuni/efadump/tree/main/examples/kubernetes#check-counter-visibility).
 
 Choose a name from [`devices`](#list-efa-devices). The following example uses port 1.
 
@@ -548,6 +624,9 @@ Pairing uses PID, temporary tag and synthetic status. It runs before display fil
 
 | Counter | Meaning |
 | --- | --- |
+| `mr_reg`, `mr_dmabuf` | Successful driver returns split by registration path |
+| `mr_reg_bytes`, `mr_dmabuf_bytes` | Sum of registered lengths per path, or `unknown` for missing sizes or overflow |
+| `mr_max` | Rounded duration for human readers. `mr_max_ns` retains full precision. |
 | `mr_registered`, `mr_paired` | Successful driver registrations and observed pairs |
 | `mr_unpaired`, `mr_unmatched_close` | Registrations without a close and closes without a registration |
 | `mr_peak`, `mr_max_ns` | Maximum tracked set size and longest observed lifetime |
@@ -555,6 +634,8 @@ Pairing uses PID, temporary tag and synthetic status. It runs before display fil
 | `mr_overflow` | Registrations beyond the 65,536 active tag limit |
 
 The stderr summary counts consumed events in `events` and matches in `shown`. A match limit ends processing early.
+
+A DMA-BUF availability message only reports capability. A small `MR_DMABUF` can be a probe. Registration size and timing alone cannot identify the registered buffer owner or establish which path carried a collective. Reused memory regions can support transfers without new registrations.
 
 ## Wireshark
 
