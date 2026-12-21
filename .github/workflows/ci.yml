@@ -40,6 +40,7 @@ jobs:
           set -euo pipefail
           GOBIN="$RUNNER_TEMP" go install ./cmd/efadump
           test "$("$RUNNER_TEMP/efadump" -i demo --count write)" = 2
+          sha256sum internal/trace/trace.o > "$RUNNER_TEMP/release-probe.sha256"
           for compiler in embedded clang-18 clang-19; do
             echo "Verifying $compiler"
             tags=()
@@ -51,6 +52,10 @@ jobs:
             sudo env EFADUMP_TEST_VERIFIER=1 "$RUNNER_TEMP/trace.test" -test.v \
               -test.run '^Test(DriverContextLoads|Relocations|DriverVerifier)$'
           done
+          # The matrix overwrites trace.o. Restore the release compiler's output
+          # before Make rebuilds the preview archive and the container image.
+          make -B CLANG=/usr/bin/clang internal/trace/trace.o
+          sha256sum -c "$RUNNER_TEMP/release-probe.sha256"
       - name: Inspect captures with TShark
         run: make test-wireshark test-extcap
       - name: Build, verify and smoke-test release archive
