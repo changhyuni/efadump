@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"efadump/internal/testutil"
+	"github.com/changhyuni/efadump/internal/testutil"
 )
 
 const selection = "NCCL INFO NET/OFI Selected provider is efa, fabric is efa-direct (found 32 nics)\n"

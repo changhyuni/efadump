@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"efadump/internal/testutil"
+	"github.com/changhyuni/efadump/internal/testutil"
 )
 
 func TestNCCLTopologyReplay(t *testing.T) {

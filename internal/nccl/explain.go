@@ -13,10 +13,11 @@ import (
 	"strings"
 )
 
-const Usage = `Usage: efadump explain nccl [--expect-efa N] [--require-efa] [--summary | --framework FILE] [--json] < job.log
+const Usage = `Usage: efadump explain nccl [--expect-efa N] [--require-efa] [--summary | --framework FILE] [--json] [--show-stream-key] < job.log
   Compare reported EFA NICs to a per-process minimum. Use --summary to count
   selections across attempts. Use --require-efa to fail after reporting any
   attempt with an unconfirmed EFA selection, a shortfall or a recognized error.
+  Use --show-stream-key with per-attempt JSON only. Avoid sharing host and PID data.
   Use --framework to check a trusted library for exported hwloc symbols.
 `
 
@@ -24,7 +25,9 @@ const Usage = `Usage: efadump explain nccl [--expect-efa N] [--require-efa] [--s
 // global rank or combine evidence across hosts with a shared local device.
 var (
 	ncclInitPrefix = regexp.MustCompile(`^(?:\[rank [0-9]+\] )?ncclcomm(?:initrank(?:config|scalable)?|initall|split|shrink|grow) comm `)
-	ncclPrefix     = regexp.MustCompile(`(?:^|\s)(\S{1,255}:[0-9]{1,10}):[0-9]{1,10}\s+\[(-?[0-9]{1,5})\](?:\s|$)`)
+	mpiTag         = regexp.MustCompile(`\[[0-9]+,[0-9]+\]<(?:stdout|stderr|stddiag)>:`)
+	ncclRail       = regexp.MustCompile(`^net/ofi unexpected number of remote (control )?rails for dev ([0-9]{1,6})\. expected ([0-9]{1,6}) but got ([0-9]{1,6})\.?$`)
+	ncclPrefix     = regexp.MustCompile(`(?:^|\s)([a-zA-Z0-9_.-]{1,255}:[0-9]{1,10}):[0-9]{1,10}\s+\[(-?[0-9]{1,5})\](?:\s|$)`)
 	ncclProvider   = regexp.MustCompile(`^net/ofi selected provider is ([a-z0-9_;+-]+)(?:, fabric is ([a-z0-9_-]+))?(?: \(found ([0-9]{1,6}) nics?\))?\.?$`)
 	ncclNetwork    = regexp.MustCompile(`^using network (aws libfabric|[a-z0-9_-]+)(?:/v[0-9]+)?$`)
 	ncclProtocol   = regexp.MustCompile(`^net/ofi using transport protocol (rdma|sendrecv)(?: \([^)]*\))?\.?$`)
@@ -44,9 +47,19 @@ const (
 	sendrecvSelected
 )
 
+type railMismatch struct {
+	Kind     string `json:"kind"`
+	Device   int    `json:"device"`
+	Expected int    `json:"expected"`
+	Observed int    `json:"observed"`
+}
+
 type report struct {
-	Stream  int `json:"stream"`
-	Attempt int `json:"attempt"`
+	StreamKey string        `json:"stream_key,omitempty"`
+	Rail      *railMismatch `json:"rail_mismatch,omitempty"`
+	key       string
+	Stream    int `json:"stream"`
+	Attempt   int `json:"attempt"`
 	transportEvidence
 	Network         string        `json:"network"`
 	Provider        string        `json:"provider"`
@@ -101,6 +114,22 @@ func (r *report) observe(msg string, warn bool) {
 		r.record(&r.Initialization, "failed")
 	case warn:
 		switch {
+		case strings.HasPrefix(msg, "net/ofi unexpected number of remote "):
+			m := ncclRail.FindStringSubmatch(msg)
+			if m == nil || r.Rail != nil {
+				return
+			}
+			d, _ := strconv.Atoi(m[2])
+			want, _ := strconv.Atoi(m[3])
+			got, _ := strconv.Atoi(m[4])
+			if want == got {
+				return
+			}
+			kind := "data"
+			if m[1] != "" {
+				kind = "control"
+			}
+			r.Rail = &railMismatch{Kind: kind, Device: d, Expected: want, Observed: got}
 		case ncclConnect.MatchString(msg):
 			r.ConnectError = true
 		case strings.HasPrefix(msg, "net/ofi operation with null context completed with error"),
@@ -213,6 +242,9 @@ func (r *report) conclude() {
 	case r.Provider == "efa" && (r.Network == "libfabric" || r.Network == "unknown") && r.GroupWarning:
 		r.Finding = "efa_security_group_warning"
 		r.Check = "The OFI plugin flagged a possible security group problem. Check inbound and outbound self rules with efadump explain security-groups."
+	case r.Provider == "efa" && r.Rail != nil && (r.Network == "libfabric" || r.Network == "unknown"):
+		r.Finding = "efa_rail_mismatch"
+		r.Check = "Compare the local and remote OFI rail counts, NIC grouping, visible devices and plugin versions on both workers."
 	case r.Provider == "efa" && r.ConnectError && (r.Network == "libfabric" || r.Network == "unknown" && r.CompletionError):
 		r.Finding = "efa_connect_failed"
 		r.Check = "Check the peer process and both EFA security group directions with efadump explain security-groups. Retest across two workers."
@@ -264,6 +296,40 @@ func (r *report) newAttempt(pluginStart, commStart bool, msg string) bool {
 	return r.pluginStart || r.Provider != "unknown" || r.Network != "unknown"
 }
 
+// Open MPI prefixes each output channel independently. A second tag can
+// start another record on the same physical line. Keep the rank as a fallback
+// only for bare NCCL messages, never as a substitute for a CUDA device ID.
+func mpiLines(scan *bufio.Scanner) func(func(string, string) bool) {
+	return func(yield func(string, string) bool) {
+		for scan.Scan() {
+			line, rank := scan.Text(), ""
+			for {
+				m := mpiTag.FindStringIndex(line)
+				if m == nil {
+					if !yield(strings.TrimSpace(line), rank) {
+						return
+					}
+					break
+				}
+				if s := strings.TrimSpace(line[:m[0]]); s != "" && !yield(s, rank) {
+					return
+				}
+				rank, _, _ = strings.Cut(line[m[0]:m[1]], "<")
+				line = line[m[1]:]
+			}
+		}
+	}
+}
+
+// An isolated thread can print affinity or debug messages under a different
+// device index. Keep partial selections and failures, even without Init START.
+func (r *report) evidence() bool {
+	return r.Finding != "insufficient_evidence" || r.pluginStart || r.commStart ||
+		r.Initialization != "unknown" || r.Provider != "unknown" || r.Network != "unknown" ||
+		r.ConnectError || r.CompletionError || r.Rail != nil || r.OFIFailure != "" ||
+		r.SocketForced || r.SocketChannel || r.Protocol != ""
+}
+
 func parseReports(in io.Reader) ([]*report, error) {
 	scan := bufio.NewScanner(in)
 	scan.Buffer(make([]byte, 4096), 1<<20)
@@ -273,8 +339,7 @@ func parseReports(in io.Reader) ([]*report, error) {
 	// request error. Accept it only immediately after that exact warning.
 	var pending *report
 	var separators int
-	for scan.Scan() {
-		line := strings.TrimSpace(scan.Text())
+	for line, rank := range mpiLines(scan) {
 		if pending != nil {
 			if separators < 2 && (line == "" || len(line) >= 8 && strings.Trim(line, "*") == "") {
 				separators++
@@ -298,8 +363,8 @@ func parseReports(in io.Reader) ([]*report, error) {
 		if info && (strings.HasSuffix(msg, "- init start") || strings.HasSuffix(msg, "- init complete")) {
 			msg = ncclInitPrefix.ReplaceAllString(msg, "comm ")
 		}
-		key := ""
-		if prefix != "" {
+		key := rank
+		if strings.TrimSpace(prefix) != "" {
 			m := ncclPrefix.FindStringSubmatch(prefix)
 			if m == nil {
 				continue
@@ -316,7 +381,7 @@ func parseReports(in io.Reader) ([]*report, error) {
 			if len(reports) >= 1024 {
 				return nil, errors.New("too many NCCL contexts, limit input to one job")
 			}
-			r := &report{Stream: len(active) + 1, Attempt: 1, Network: "unknown", Provider: "unknown", Fabric: "unknown", Initialization: "unknown"}
+			r := &report{key: key, Stream: len(active) + 1, Attempt: 1, Network: "unknown", Provider: "unknown", Fabric: "unknown", Initialization: "unknown"}
 			if prev != nil {
 				r.Stream = prev.Stream
 				r.Attempt = prev.Attempt + 1
@@ -339,10 +404,31 @@ func parseReports(in io.Reader) ([]*report, error) {
 	if len(reports) == 0 {
 		return nil, errors.New("no supported NCCL INFO or WARN lines, check the log format")
 	}
+	// Drop only entire streams which have no attempt or error evidence.
+	// A file of fragments alone must still fail --require-efa.
+	keep := make(map[int]bool)
 	for _, r := range reports {
 		r.conclude()
+		if r.evidence() {
+			keep[r.Stream] = true
+		}
 	}
-	return reports, nil
+	if len(keep) == 0 {
+		return reports, nil
+	}
+	ids := map[int]int{}
+	out := reports[:0]
+	for _, r := range reports {
+		if !keep[r.Stream] {
+			continue
+		}
+		if ids[r.Stream] == 0 {
+			ids[r.Stream] = len(ids) + 1
+		}
+		r.Stream = ids[r.Stream]
+		out = append(out, r)
+	}
+	return out, nil
 }
 
 // A plugin's NIC count describes discovery for one attempt. It can still be
@@ -367,6 +453,9 @@ func (r *report) compareNICs(expected int) {
 
 func (r *report) topologyEvidence() string {
 	var b strings.Builder
+	if m := r.Rail; m != nil {
+		fmt.Fprintf(&b, "  rail=%s device=%d expected=%d observed=%d\n", m.Kind, m.Device, m.Expected, m.Observed)
+	}
 	if r.Protocol != "" {
 		fmt.Fprintf(&b, "  protocol=%s\n", r.Protocol)
 	}
@@ -391,6 +480,7 @@ func Explain(args []string, in io.Reader, dst, log io.Writer) error {
 	fs.SetOutput(log)
 	fs.Usage = func() { fmt.Fprint(log, Usage) }
 	asJSON := fs.Bool("json", false, "print one JSON object per attempt")
+	showKey := fs.Bool("show-stream-key", false, "include host:pid[device] in private per-attempt JSON")
 	summary := fs.Bool("summary", false, "summarize network selections across attempts")
 	require := fs.Bool("require-efa", false, "fail if any attempt fails the EFA check")
 	expected := fs.Int("expect-efa", 0, "minimum NICs for this process")
@@ -405,7 +495,7 @@ func Explain(args []string, in io.Reader, dst, log io.Writer) error {
 	fs.Visit(func(f *flag.Flag) {
 		invalid = invalid || f.Name == "expect-efa" && *expected < 1 || f.Name == "framework" && *framework == ""
 	})
-	if fs.NArg() != 0 || invalid || *summary && *framework != "" {
+	if fs.NArg() != 0 || invalid || *showKey && (!*asJSON || *summary) || *summary && *framework != "" {
 		return errors.New(strings.TrimSpace(Usage))
 	}
 	var exports *hwlocExports
@@ -423,6 +513,9 @@ func Explain(args []string, in io.Reader, dst, log io.Writer) error {
 		r.compareNICs(*expected)
 		if *summary {
 			continue
+		}
+		if *showKey && r.key != "" && !strings.HasPrefix(r.key, "[") {
+			r.StreamKey = r.key
 		}
 		r.Framework = exports
 		if exports != nil && (exports.Init || exports.Load) && (r.Finding == "invalid_topology" || r.Finding == "efa_sendrecv_fallback") {
