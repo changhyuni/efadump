@@ -77,6 +77,7 @@ jobs:
           name: release
           path: |
             dist/efadump_*_linux_amd64.tar.gz
+            dist/efadump_*_darwin_*.tar.gz
             dist/SHA256SUMS
             dist/notes.md
           if-no-files-found: error
@@ -100,9 +101,9 @@ jobs:
           COMMIT: ${{ needs.validate.outputs.commit }}
         run: |
           set -euo pipefail
-          file="efadump_${TAG#v}_linux_amd64.tar.gz"
-          test "$(sha256sum "$file")" = "$(cat SHA256SUMS)"
+          files=("efadump_${TAG#v}_linux_amd64.tar.gz" "efadump_${TAG#v}_darwin_amd64.tar.gz" "efadump_${TAG#v}_darwin_arm64.tar.gz")
+          test "$(sha256sum "${files[@]}")" = "$(cat SHA256SUMS)"
           extra=()
           if [[ "$GITHUB_EVENT_NAME" == push ]]; then extra+=(--verify-tag); fi
           gh release create "$TAG" --draft --target "$COMMIT" "${extra[@]}" \
-            --title "efadump $TAG" --notes-file notes.md "$file" SHA256SUMS
+            --prerelease --title "efadump $TAG" --notes-file notes.md "${files[@]}" SHA256SUMS
