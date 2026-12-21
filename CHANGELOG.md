@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## 0.5.0 - Preview
+
+- Load driver access flags through direct context reads with Clang 19. Use `-vv` to see the full verifier log on failure.
+- Support Go installation with an embedded Linux x86-64 probe and offline builds for macOS on Intel and Apple Silicon.
+- Select up to 16 PIDs, or wait for an exact command name and optional cgroup v2 path. Inspect MR sizes and counts by driver registration path.
+- Parse Open MPI output tags, ignore isolated diagnostic fragments and report data and control rail mismatches. Summaries include checks. Only `--show-stream-key` adds host and PID data to per-attempt JSON.
+- Filter counter fields, show decimal GB/s and sum complete per-scope samples. Use `topology --summary` for the closest visible paths per GPU.
+- Look for matching system debug files by build ID and report hidden counter directories. Explain invalid filter values.
+
+
 - Diagnose NCCL Socket selection, NET plugin discovery and OFI completion queue failures. Summarize attempts with `explain nccl --summary` and use `--require-efa` for automated checks. Inspect a trusted NET library with `doctor --nccl-plugin FILE`. The Kubernetes example checks multiple Pods separately.
 - Identify an empty RDMA topology group and a subsequent EFA SENDRECV fallback in `explain nccl`. Compare NIC discovery with `--expect-efa` and inspect a trusted shared library with `--framework`.
 - Check container EFA counts with `explain placement --expect-efa N` using a placement snapshot or a read-only Kubernetes lookup. Report unresolved EFA4 identities separately from allocation shortfalls.
