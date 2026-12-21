@@ -3,7 +3,6 @@ package placement
 
 import (
 	"context"
-	_ "embed"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -15,7 +14,8 @@ import (
 	"strings"
 	"time"
 
-	"efadump/internal/host"
+	"github.com/changhyuni/efadump/examples/kubernetes"
+	"github.com/changhyuni/efadump/internal/host"
 )
 
 const Usage = `Usage: efadump explain placement --expect-efa N [--json] < placement.json
@@ -23,9 +23,6 @@ const Usage = `Usage: efadump explain placement --expect-efa N [--json] < placem
   Set the minimum EFA count for one container. Supply all three names for
   read-only inspection with Python 3 and kubectl in the current context.
 `
-
-//go:embed placement.py
-var placementScript string
 
 var resourceName = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]*$`)
 
@@ -149,7 +146,7 @@ func (r *placementReport) diagnose(unresolved int) {
 func livePlacement(ctx context.Context, ns, pod, container string, expected int) (*placementReport, error) {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "python3", "-I", "-B", "-c", placementScript, "--namespace", ns, "--pod", pod, "--container", container)
+	cmd := exec.CommandContext(ctx, "python3", "-I", "-B", "-c", kubernetes.PlacementScript, "--namespace", ns, "--pod", pod, "--container", container)
 	pipe, err := cmd.StdoutPipe()
 	if err != nil || cmd.Start() != nil {
 		return nil, errors.New("cannot start Python 3, check PATH or supply a placement snapshot on stdin")
