@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"efadump/internal/trace"
+	"github.com/changhyuni/efadump/internal/trace"
 )
 
 // Rotating output owns only files created with O_EXCL during this invocation.

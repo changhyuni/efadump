@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"efadump/internal/trace"
+	"github.com/changhyuni/efadump/internal/trace"
 )
 
 func (o *output) timestamp(e trace.Event) string {

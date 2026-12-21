@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"efadump/internal/trace"
+	"github.com/changhyuni/efadump/internal/trace"
 )
 
 type options struct {
@@ -23,6 +23,11 @@ type options struct {
 
 func (c *options) flags(f *flag.FlagSet, o *output) {
 	c.target.Flags(f)
+	f.StringVar(&c.target.Comm, "comm", "", "exact Linux task name")
+	f.StringVar(&c.target.Cgroup, "cgroup", "", "exact unified cgroup path for --comm")
+	f.IntVar(&c.target.Expected, "expect-pids", 1, "expected task count for --comm")
+	f.BoolVar(&c.target.Wait, "wait", false, "wait for the requested task set")
+	f.DurationVar(&c.target.WaitTimeout, "wait-timeout", 30*time.Second, "maximum task discovery time")
 	f.IntVar(&c.target.BufferKiB, "B", 4096, "live ring buffer in KiB")
 	for _, name := range []string{"i", "interface"} {
 		f.StringVar(&c.source, name, "", "event source, see -D")
@@ -160,9 +165,13 @@ func (c *options) prepare(f *flag.FlagSet, in io.Reader, o *output) error {
 	if c.target.PID < 0 || c.target.PID > 1<<31-1 {
 		return errors.New("invalid PID")
 	}
+	if set["comm"] && c.target.Comm == "" || set["cgroup"] && c.target.Cgroup == "" || set["wait-timeout"] && !c.target.Wait || set["expect-pids"] && !set["comm"] {
+		return errors.New("check --comm, --cgroup, --expect-pids and --wait selectors")
+	}
 	if c.mode == "trace" {
-		if c.target.PID == 0 {
-			return errors.New("live capture requires --pid HOST_PID, see -D or use -r FILE")
+		c.target.VerboseVerifier = o.verbose >= 2
+		if err := c.target.ValidateSelection(); err != nil {
+			return err
 		}
 		if b := c.target.BufferKiB; b < 4 || b > 262144 || b&(b-1) != 0 {
 			return errors.New("-B expects a power of two from 4 to 262144 KiB")
@@ -174,7 +183,7 @@ func (c *options) prepare(f *flag.FlagSet, in io.Reader, o *output) error {
 			return errors.New("unknown --layer")
 		}
 	} else {
-		if set["B"] || set["layer"] || set["duration"] || set["lib"] || set["symbols"] {
+		if set["comm"] || set["cgroup"] || set["wait"] || len(c.target.Additional) > 0 || set["B"] || set["layer"] || set["duration"] || set["lib"] || set["symbols"] {
 			return errors.New("live capture options require a live source")
 		}
 		if set["pid"] && c.mode != "hook" {

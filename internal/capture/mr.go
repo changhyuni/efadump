@@ -4,9 +4,10 @@ package capture
 import (
 	"fmt"
 	"io"
+	"math"
 	"time"
 
-	"efadump/internal/trace"
+	"github.com/changhyuni/efadump/internal/trace"
 )
 
 type mrKey struct {
@@ -15,7 +16,37 @@ type mrKey struct {
 	synthetic bool
 }
 
+type pathStats struct {
+	count, bytes uint64
+	unknown      bool
+}
+
+func (p *pathStats) add(size *uint64) {
+	p.count++
+	if size == nil || *size > math.MaxUint64-p.bytes {
+		p.unknown = true
+		return
+	}
+	p.bytes += *size
+}
+func (p pathStats) size() string {
+	if p.unknown {
+		return "unknown"
+	}
+	return fmt.Sprint(p.bytes)
+}
+
+func humanLife(d time.Duration) string {
+	for _, unit := range []time.Duration{time.Second, time.Millisecond, time.Microsecond} {
+		if d >= unit {
+			return d.Round(unit / 10).String()
+		}
+	}
+	return d.String()
+}
+
 type mrStats struct {
+	reg, dma                                                                     pathStats
 	active                                                                       map[mrKey]time.Time
 	registered, closed, unmatched, untagged, unpaired, ambiguous, overflow, peak uint64
 	maxLife                                                                      time.Duration
@@ -38,6 +69,11 @@ func (s *mrStats) observe(e trace.Event) {
 	switch e.Op {
 	case "MR_REG", "MR_DMABUF":
 		s.registered++
+		if e.Op == "MR_DMABUF" {
+			s.dma.add(e.Bytes)
+		} else {
+			s.reg.add(e.Bytes)
+		}
 		if e.MR == "" {
 			s.untagged++
 			return
@@ -77,6 +113,6 @@ func (s *mrStats) observe(e trace.Event) {
 }
 
 func (s *mrStats) report(w io.Writer) {
-	fmt.Fprintf(w, "mr_registered=%d mr_paired=%d mr_unpaired=%d mr_unmatched_close=%d mr_untagged=%d mr_ambiguous=%d mr_overflow=%d mr_peak=%d mr_max_ns=%d\n",
-		s.registered, s.closed, s.unpaired+uint64(len(s.active)), s.unmatched, s.untagged, s.ambiguous, s.overflow, s.peak, s.maxLife.Nanoseconds())
+	fmt.Fprintf(w, "mr_registered=%d mr_paired=%d mr_unpaired=%d mr_unmatched_close=%d mr_untagged=%d mr_ambiguous=%d mr_overflow=%d mr_peak=%d mr_max_ns=%d mr_max=%s mr_reg=%d mr_reg_bytes=%s mr_dmabuf=%d mr_dmabuf_bytes=%s\n",
+		s.registered, s.closed, s.unpaired+uint64(len(s.active)), s.unmatched, s.untagged, s.ambiguous, s.overflow, s.peak, s.maxLife.Nanoseconds(), humanLife(s.maxLife), s.reg.count, s.reg.size(), s.dma.count, s.dma.size())
 }
