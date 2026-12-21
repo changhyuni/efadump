@@ -6,6 +6,45 @@ The manifests and event checks have offline tests. Live EFA, the optional contai
 
 If NCCL initializes on both workers and the first collective fails, follow the [two-worker EFA troubleshooting guide](../../docs/USAGE.md#diagnose-a-two-worker-efa-connection). It covers read-only EKS node lookup, security group checks and retesting.
 
+## Check counter visibility
+
+Run `efadump devices` from a trusted diagnostic environment. If port counters show `unknown` in a workload container, compare the same command on the worker. RDMA sysfs visibility can differ across network namespaces. A shared PID namespace alone does not make counters visible. The diagnostic may also be caused by missing driver support or permissions.
+
+Use your approved node diagnostics procedure. A Pod that only reads counters does not need tracing privileges. The following fragment illustrates the namespace settings for a dedicated test Pod when the worker view is required.
+
+```yaml
+spec:
+  hostNetwork: true
+  dnsPolicy: ClusterFirstWithHostNet
+```
+
+For an authorized **driver trace**, the diagnostic process also needs host PID visibility and permission to load and attach BPF. Some isolated test clusters use `hostPID: true` and `securityContext.privileged: true` on a short-lived diagnostic container with host networking. Use the minimum privileges approved by your cluster operator. Keep these settings off the training Pods. The tool never switches namespaces or redirects sysfs reads through another process.
+
+```bash
+efadump counters --all-efa --fields tx_bytes,rx_bytes,rx_drops,retrans_pkts \
+  --sum --gb-per-sec --samples 30
+efadump topology --summary
+```
+
+On a test worker, [select the workload](../../docs/USAGE.md#select-training-processes) before starting the collective. Use an explicit host PID for one known rank or scope `--comm` to an exact cgroup with an expected process count. Device counters can include unrelated workloads.
+
+## Trace a stripped provider
+
+Prefer a matching debug file for the exact mapped image. If it is unavailable, use a short, isolated test with the trace hook. The image needs libfabric with hook support and an approved efadump binary. Run the following **inside a disposable workload container** with Bash. The example assumes that the MR test program has been built and installed there.
+
+```bash
+set -o pipefail
+umask 077
+fi_info -l | grep -F ofi_hook_trace
+env -u FI_LOG_LOCATION -u FI_LOG_SUBSYS -u FI_LOG_PROV \
+  FI_PROVIDER=efa FI_HOOK=trace FI_LOG_LEVEL=trace \
+  timeout 30s ./bin/mr-workload efa 0 2>&1 |
+  efadump hook --provider efa -w hook.pcapng
+efadump -r hook.pcapng --count mr
+```
+
+Stop if the hook is unavailable. Pipe inside the container so raw trace output stays out of Kubernetes logs. Check the workload and parser exit statuses and keep the capture private. Restarting a process with a hook can change performance. Hook events and driver registrations have different coverage.
+
 ## Check NCCL logs by Pod
 
 Use this read-only check when a distributed job is slow or a new image might have changed the transport. Collect NCCL INFO logs from startup through the first collective. Use Bash and a trusted kubectl context with permission to read `pods/log`. Run from a built checkout or extracted archive. Replace the namespace, regular container and Pod names.
