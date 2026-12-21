@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"efadump/internal/testutil"
+	"github.com/changhyuni/efadump/internal/testutil"
 )
 
 const instances = "i-00000001,i-00000002"

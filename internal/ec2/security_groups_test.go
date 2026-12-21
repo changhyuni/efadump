@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"efadump/internal/testutil"
+	"github.com/changhyuni/efadump/internal/testutil"
 )
 
 const groupFixture = "../../examples/efa-connect/"
