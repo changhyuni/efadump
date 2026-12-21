@@ -90,5 +90,18 @@ EOF
         exit 1
     fi
 )
-install -m 0644 "$tmp/$name.tar.gz" "$tmp/SHA256SUMS" "$tmp/notes.md" dist/
-echo "Built and tested dist/$name.tar.gz"
+# Cross-compile desktop readers from the same commit. Native macOS CI
+# exercises replay and NCCL parsing without Linux headers or BPF support.
+for arch in amd64 arm64; do
+    desktop="efadump_${version}_darwin_${arch}"
+    cp -R "$root" "$tmp/$desktop"
+    rm "$tmp/$desktop/scripts/install-wireshark.sh"
+    CGO_ENABLED=0 GOOS=darwin GOARCH="$arch" "${GO:-go}" build -trimpath -buildvcs=false \
+        -o "$tmp/$desktop/bin/efadump" ./cmd/efadump
+    tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --format=gnu \
+        -C "$tmp" -cf - "$desktop" | gzip -n -9 > "$tmp/$desktop.tar.gz"
+    (cd "$tmp" && sha256sum "$desktop.tar.gz" >> SHA256SUMS)
+done
+(cd "$tmp" && sha256sum -c SHA256SUMS)
+install -m 0644 "$tmp"/efadump_*.tar.gz "$tmp/SHA256SUMS" "$tmp/notes.md" dist/
+echo "Verified Linux and macOS archives for $version"
