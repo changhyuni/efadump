@@ -1,17 +1,16 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//go:build linux
+//go:build linux && amd64
 
 package trace
 
 import (
 	"bytes"
 	"context"
-	_ "embed"
 	"errors"
 	"fmt"
 	"io"
 	"os"
-	"runtime"
+	"strings"
 	"time"
 
 	"github.com/cilium/ebpf"
@@ -20,9 +19,6 @@ import (
 	"github.com/cilium/ebpf/rlimit"
 	"golang.org/x/sys/unix"
 )
-
-//go:embed trace.o
-var object []byte
 
 func loadSpec(pid uint32, driver, ofi bool) (*ebpf.CollectionSpec, error) {
 	if pid == 0 || pid > 1<<31-1 || (!driver && !ofi) {
@@ -109,20 +105,21 @@ func (ls *links) provider(c *ebpf.Collection, pid int, path string, ps []probe, 
 	return nil
 }
 
-func reportIssues(m *ebpf.Map, log io.Writer) {
+func reportIssues(m *ebpf.Map, log io.Writer, pid int) {
+	var line strings.Builder
 	for i, label := range []string{"ring_dropped", "map_failures", "orphan_exits", "bad_metadata", "stale_calls"} {
 		var cpus []uint64
 		if err := m.Lookup(uint32(i), &cpus); err != nil {
-			fmt.Fprintf(log, "%s=unknown ", label)
+			fmt.Fprintf(&line, "%s=unknown ", label)
 			continue
 		}
 		var n uint64
 		for _, v := range cpus {
 			n += v
 		}
-		fmt.Fprintf(log, "%s=%d ", label, n)
+		fmt.Fprintf(&line, "%s=%d ", label, n)
 	}
-	fmt.Fprintln(log)
+	fmt.Fprintf(log, "%spid=%d\n", line.String(), pid)
 }
 
 func exited(fd int) (bool, error) {
@@ -134,11 +131,18 @@ func exited(fd int) (bool, error) {
 	return n > 0, err
 }
 
-// Live attaches the selected probes and delivers decoded events to emit.
-func Live(ctx context.Context, t Target, duration time.Duration, emit func(Event) error, log io.Writer) error {
-	if runtime.GOARCH != "amd64" {
-		return errors.New("this BPF object trace.Targets Linux x86-64")
+func loadError(err error, verbose bool) error {
+	var verifier *ebpf.VerifierError
+	if errors.As(err, &verifier) {
+		if verbose {
+			return fmt.Errorf("load BPF programs: %+v", verifier)
+		}
+		return fmt.Errorf("load BPF programs (use -vv for the verifier log): %w", err)
 	}
+	return fmt.Errorf("load BPF programs (check kernel capabilities and probe support): %w", err)
+}
+
+func liveOne(ctx context.Context, t Target, duration time.Duration, emit func(Event) error, log io.Writer) error {
 	if err := checkPID(t.PID); err != nil {
 		return err
 	}
@@ -158,6 +162,9 @@ func Live(ctx context.Context, t Target, duration time.Duration, emit func(Event
 		return fmt.Errorf("open pidfd: %w", err)
 	}
 	defer unix.Close(fd)
+	if err := t.recheck("/proc"); err != nil {
+		return err
+	}
 	var ps []probe
 	var file *os.File
 	if ofi {
@@ -198,7 +205,7 @@ func Live(ctx context.Context, t Target, duration time.Duration, emit func(Event
 	}
 	c, err := ebpf.NewCollection(spec)
 	if err != nil {
-		return fmt.Errorf("load BPF programs (check kernel capabilities and probe support): %w", err)
+		return loadError(err, t.VerboseVerifier)
 	}
 	defer c.Close()
 	reader, err := ringbuf.NewReader(c.Maps["events"])
@@ -213,6 +220,9 @@ func Live(ctx context.Context, t Target, duration time.Duration, emit func(Event
 	boot := time.Now().UTC().Add(-time.Duration(mono.Nano()))
 	if dead, err := exited(fd); err != nil || dead {
 		return errors.New("target exited before attach or pidfd unavailable")
+	}
+	if err := t.recheck("/proc"); err != nil {
+		return err
 	}
 	var ls links
 	defer ls.close()
@@ -258,7 +268,7 @@ func Live(ctx context.Context, t Target, duration time.Duration, emit func(Event
 			return
 		}
 	}()
-	defer func() { close(done); <-stopped; ls.close(); reportIssues(c.Maps["issues"], log) }()
+	defer func() { close(done); <-stopped; ls.close(); reportIssues(c.Maps["issues"], log, t.PID) }()
 	var rec ringbuf.Record
 	var seen bool
 	for {

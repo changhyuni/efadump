@@ -164,6 +164,12 @@ func Demo(emit func(Event) error) error {
 	return nil
 }
 
+// Operations returns every operation accepted by the capture filter.
+func Operations() []string { return append(slices.Clone(opNames[1:]), "CQ", "CQ_ERR") }
+
+// MemoryInterfaces returns the names recognized by the capture reader.
+func MemoryInterfaces() []string { return append(slices.Clone(hmem[:]), "unknown") }
+
 // KnownOp includes completion events from the trace hook.
 func KnownOp(s string) bool { return slices.Contains(opNames[1:], s) || s == "CQ" || s == "CQ_ERR" }
 

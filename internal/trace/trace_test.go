@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: BSD-2-Clause
+//go:build linux && amd64
+
 package trace
 
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -98,6 +102,56 @@ func TestProbeSpec(t *testing.T) {
 		part, err := loadSpec(1, driver, !driver)
 		if err != nil || len(part.Programs) != 2 || (part.Programs["k_enter"] != nil) != driver {
 			t.Fatal(driver, err)
+		}
+	}
+}
+
+// This check needs no privileges. A CO-RE field relocation on an ALU
+// instruction is the telltale offset selection produced by Clang 19.
+func TestDriverContextLoads(t *testing.T) {
+	spec, err := loadSpec(17, true, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	count := 0
+	for _, ins := range spec.Programs["k_enter"].Instructions {
+		if rel := btf.CORERelocationMetadata(&ins); rel != nil {
+			if ins.OpCode.Class() != asm.LdXClass || ins.OpCode.Mode() != asm.MemMode {
+				t.Fatalf("driver context field must be loaded directly: %v (%v)", ins, rel)
+			}
+			count++
+		}
+	}
+	if count < 4 {
+		t.Fatalf("expected di, dx, r8 and r9 loads, found %d", count)
+	}
+}
+
+func TestDriverVerifier(t *testing.T) {
+	if os.Getenv("EFADUMP_TEST_VERIFIER") != "1" {
+		t.Skip("requires a privileged Linux test worker")
+	}
+	spec, err := loadSpec(uint32(os.Getpid()), true, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Load both programs into the kernel without attaching to any workload.
+	c, err := ebpf.NewCollection(spec)
+	if err != nil {
+		t.Fatal(loadError(err, true))
+	}
+	c.Close()
+}
+
+func TestVerifierDiagnostics(t *testing.T) {
+	v := &ebpf.VerifierError{Cause: errors.New("rejected"), Log: []string{"first", "middle", "last"}}
+	err := fmt.Errorf("wrapped: %w", v)
+	if !strings.Contains(loadError(err, false).Error(), "-vv") {
+		t.Fatal("missing verbose hint")
+	}
+	for _, line := range v.Log {
+		if !strings.Contains(loadError(err, true).Error(), line) {
+			t.Fatal("missing log line", line)
 		}
 	}
 }
