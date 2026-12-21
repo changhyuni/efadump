@@ -2,7 +2,7 @@
 
 efadump focuses on AWS Elastic Fabric Adapter (EFA). Device discovery, counter sampling and live probes target EFA. The sockets example provides a local test path. Generic InfiniBand and RoCE support is outside the project scope.
 
-The current build is a Linux x86-64 preview. The next priority is to verify what efadump observes on EFA hardware. The versions below are planning targets. Scope can change as test results arrive.
+The current preview supports live tracing on Linux x86-64 and offline analysis on Linux and macOS. The next priority is repeatable hardware validation of the distributed binaries. The versions below are planning targets. Scope can change as test results arrive.
 
 | Target | Focus | Evidence for completion |
 | --- | --- | --- |

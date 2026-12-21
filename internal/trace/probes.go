@@ -2,7 +2,6 @@
 package trace
 
 import (
-	"bufio"
 	"bytes"
 	"debug/elf"
 	"encoding/binary"
@@ -12,26 +11,77 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
-	"syscall"
-
-	"golang.org/x/sys/unix"
+	"time"
 )
 
-// Target identifies a host process and the requested probe layers.
+const maxTargets = 16
+
+// Target selects a fixed set of host processes and the requested probe layers.
 type Target struct {
 	BufferKiB           int
+	VerboseVerifier     bool
 	PID                 int
+	Additional          []int
+	Comm, Cgroup        string
+	Wait                bool
+	WaitTimeout         time.Duration
+	Expected            int
+	start               string
 	Lib, Symbols, Layer string
 }
 
 // Flags registers the process and library selectors shared by trace and doctor.
 func (t *Target) Flags(f *flag.FlagSet) {
-	f.IntVar(&t.PID, "pid", 0, "host process ID, or PID from the hook log")
+	f.Func("pid", "host PID (repeat for live capture), or one PID from the hook log", func(s string) error {
+		pid, err := strconv.Atoi(s)
+		if err != nil || pid < 1 || pid > 1<<31-1 {
+			return errors.New("invalid PID")
+		}
+		if t.PID == 0 {
+			t.PID = pid
+			return nil
+		}
+		if pid == t.PID || slices.Contains(t.Additional, pid) {
+			return errors.New("duplicate PID")
+		}
+		if len(t.Additional) >= maxTargets-1 {
+			return errors.New("select at most 16 PIDs")
+		}
+		t.Additional = append(t.Additional, pid)
+		return nil
+	})
 	f.StringVar(&t.Lib, "lib", "", "mapped provider library")
 	f.StringVar(&t.Symbols, "symbols", "", "matching provider debug file")
+}
+
+// ValidateSelection runs before creating the destination capture.
+func (t Target) ValidateSelection() error {
+	if (t.PID != 0) == (t.Comm != "") {
+		return errors.New("live capture requires --pid HOST_PID or --comm NAME")
+	}
+	if t.Comm == "" && (t.Cgroup != "" || t.Wait || t.Expected != 1) {
+		return errors.New("--wait, --cgroup and --expect-pids require --comm")
+	}
+	if len(t.Comm) > 15 || strings.ContainsAny(t.Comm, "/\x00\r\n") {
+		return errors.New("--comm requires an exact task name of up to 15 bytes")
+	}
+	if t.Cgroup != "" && (t.Cgroup == "/" || !filepath.IsAbs(t.Cgroup) || filepath.Clean(t.Cgroup) != t.Cgroup || strings.ContainsAny(t.Cgroup, "\x00\r\n")) {
+		return errors.New("use an absolute non-root cgroup v2 path")
+	}
+	if t.Expected < 1 || t.Expected > maxTargets || (t.Expected > 1 && t.Cgroup == "") {
+		return errors.New("use --expect-pids 1..16 and select --cgroup for multiple matches")
+	}
+	if t.Wait && t.WaitTimeout <= 0 {
+		return errors.New("--wait-timeout must be positive")
+	}
+	if max(t.Expected, 1+len(t.Additional))*t.BufferKiB > 262144 {
+		return errors.New("combined ring buffers may not exceed 256 MiB")
+	}
+	return nil
 }
 
 type probe struct {
@@ -118,6 +168,27 @@ func buildID(f *elf.File) []byte {
 	return b[16 : 16+n]
 }
 
+// Search the system debug tree only. Never contact a symbol server or
+// trust an adjacent DSO by filename. probeList verifies the actual build ID.
+func debugFile(root string, id []byte) (string, error) {
+	if len(id) < 2 || len(id) > 64 {
+		return "", nil
+	}
+	name := fmt.Sprintf("%x", id)
+	path := filepath.Join(root, ".build-id", name[:2], name[2:]+".debug")
+	st, err := os.Stat(path)
+	if os.IsNotExist(err) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if !st.Mode().IsRegular() {
+		return "", errors.New("system debug file is not regular")
+	}
+	return path, nil
+}
+
 func probeList(path, symbols string) ([]probe, error) {
 	f, err := elf.Open(path)
 	if err != nil {
@@ -128,6 +199,12 @@ func probeList(path, symbols string) ([]probe, error) {
 		return nil, errors.New("expected x86-64 shared library")
 	}
 	sf := f
+	if symbols == "" && f.Section(".symtab") == nil {
+		symbols, err = debugFile("/usr/lib/debug", buildID(f))
+		if err != nil {
+			return nil, err
+		}
+	}
 	if symbols != "" {
 		sf, err = elf.Open(symbols)
 		if err != nil {
@@ -177,74 +254,4 @@ func probeList(path, symbols string) ([]probe, error) {
 func libName(s string) bool {
 	b := filepath.Base(s)
 	return strings.HasPrefix(b, "libfabric.so") || strings.HasPrefix(b, "libefa-fi.so")
-}
-
-// Attach to the exact device and inode mapped into the selected process.
-// --lib accepts the host's path to the same inode when mount namespaces differ.
-func mappedLibrary(pid int, specified string) (string, error) {
-	f, err := os.Open(fmt.Sprintf("/proc/%d/maps", pid))
-	if err != nil {
-		return "", err
-	}
-	defer f.Close()
-	sc := bufio.NewScanner(f)
-	found := map[string]string{}
-	for sc.Scan() {
-		fields := strings.Fields(sc.Text())
-		if len(fields) < 6 || !strings.Contains(fields[1], "x") {
-			continue
-		}
-		name := strings.Join(fields[5:], " ")
-		if !filepath.IsAbs(name) || !libName(name) || strings.HasSuffix(name, " (deleted)") {
-			continue
-		}
-		path := specified
-		if path == "" {
-			path = fmt.Sprintf("/proc/%d/root%s", pid, filepath.Clean(name))
-		}
-		st, err := os.Stat(path)
-		if err != nil || !st.Mode().IsRegular() {
-			continue
-		}
-		raw := st.Sys().(*syscall.Stat_t)
-		var major, minor uint32
-		if _, err := fmt.Sscanf(fields[3], "%x:%x", &major, &minor); err != nil {
-			continue
-		}
-		if raw.Ino != mustInode(fields[4]) || major != unix.Major(raw.Dev) || minor != unix.Minor(raw.Dev) {
-			continue
-		}
-		found[fields[3]+":"+fields[4]] = path
-	}
-	if err := sc.Err(); err != nil {
-		return "", err
-	}
-	if len(found) == 0 {
-		return "", errors.New("no matching mapped libfabric.so or libefa-fi.so inode, check the host PID and --lib")
-	}
-	if len(found) > 1 {
-		return "", errors.New("multiple mapped libfabric/provider images, select one with --lib")
-	}
-	for _, v := range found {
-		return v, nil
-	}
-	return "", errors.New("no library selected")
-}
-
-func mustInode(s string) uint64 { n, _ := strconv.ParseUint(s, 10, 64); return n }
-
-func checkPID(pid int) error {
-	if pid < 1 || pid > 1<<31-1 {
-		return errors.New("a positive host process ID is required (--pid)")
-	}
-	b, err := os.ReadFile(fmt.Sprintf("/proc/%d/status", pid))
-	if err != nil {
-		return err
-	}
-	for _, line := range strings.Split(string(b), "\n") {
-		if strings.HasPrefix(line, "Tgid:") && strings.TrimSpace(line[5:]) == strconv.Itoa(pid) {
-			return nil
-		}
-	}
-	return errors.New("use the host thread group leader PID, not a worker TID")
 }

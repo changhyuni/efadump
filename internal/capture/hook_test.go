@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"efadump/internal/trace"
+	"github.com/changhyuni/efadump/internal/trace"
 )
 
 func TestHookAllowlist(t *testing.T) {

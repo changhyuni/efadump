@@ -12,7 +12,7 @@ import (
 	"os"
 	"strings"
 
-	"efadump/internal/trace"
+	"github.com/changhyuni/efadump/internal/trace"
 )
 
 // Replay uses the normalized JSON event as the source of time and metadata.

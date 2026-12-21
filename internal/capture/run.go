@@ -9,7 +9,7 @@ import (
 	"io"
 	"strings"
 
-	"efadump/internal/trace"
+	"github.com/changhyuni/efadump/internal/trace"
 )
 
 var errLimit = errors.New("capture limit reached")

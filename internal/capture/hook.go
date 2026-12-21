@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"efadump/internal/trace"
+	"github.com/changhyuni/efadump/internal/trace"
 )
 
 // Parse only libfabric's standard trace hook format. Ignore all unrecognized

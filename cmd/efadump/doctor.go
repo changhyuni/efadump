@@ -6,8 +6,8 @@ import (
 	"flag"
 	"io"
 
-	"efadump/internal/nccl"
-	"efadump/internal/trace"
+	"github.com/changhyuni/efadump/internal/nccl"
+	"github.com/changhyuni/efadump/internal/trace"
 )
 
 func doctor(args []string, dst, log io.Writer) error {
@@ -28,6 +28,9 @@ func doctor(args []string, dst, log io.Writer) error {
 	}
 	if fs.NArg() != 0 {
 		return errors.New("unexpected positional arguments")
+	}
+	if len(t.Additional) > 0 {
+		return errors.New("doctor accepts one PID")
 	}
 	if t.PID < 0 || t.PID > 1<<31-1 {
 		return errors.New("invalid PID")

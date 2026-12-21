@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"efadump/internal/testutil"
-	"efadump/internal/trace"
+	"github.com/changhyuni/efadump/internal/testutil"
+	"github.com/changhyuni/efadump/internal/trace"
 )
 
 func run(ctx context.Context, args []string, in io.Reader, dst, log io.Writer) error {

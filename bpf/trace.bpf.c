@@ -84,7 +84,11 @@ static __always_inline int enter(struct pt_regs *ctx, int driver)
     } else {
         p.ev.bytes = ctx->dx;
         p.ev.bits = LEN_OK | (op == DMABUF ? IS_DMABUF : 0);
-        permission(&p.ev, op == DMABUF ? ctx->r9 : ctx->r8, 1);
+        // Select the loaded values. Clang 19 can otherwise select an offset
+        // and dereference a modified context pointer, rejected by the verifier.
+        __u64 r8 = ctx->r8, r9 = ctx->r9;
+        asm volatile("" : "+r"(r8), "+r"(r9));
+        permission(&p.ev, op == DMABUF ? r9 : r8, 1);
     }
     if (bpf_map_update_elem(&calls, &key, &p, BPF_ANY)) count(STATE_FAILURE);
     return 0;

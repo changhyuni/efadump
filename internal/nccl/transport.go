@@ -123,22 +123,26 @@ func (r *report) transportText() string {
 }
 
 type summary struct {
-	Streams     int            `json:"streams"`
-	Attempts    int            `json:"attempts"`
-	EFA         int            `json:"efa_selected"`
-	Socket      int            `json:"socket_selected"`
-	Other       int            `json:"other_selected"`
-	Unconfirmed int            `json:"unconfirmed"`
-	Failed      int            `json:"efa_checks_failed"`
-	Findings    map[string]int `json:"findings"`
-	OFIFailures map[string]int `json:"ofi_failures,omitempty"`
+	Checks      map[string][]string `json:"checks"`
+	Streams     int                 `json:"streams"`
+	Attempts    int                 `json:"attempts"`
+	EFA         int                 `json:"efa_selected"`
+	Socket      int                 `json:"socket_selected"`
+	Other       int                 `json:"other_selected"`
+	Unconfirmed int                 `json:"unconfirmed"`
+	Failed      int                 `json:"efa_checks_failed"`
+	Findings    map[string]int      `json:"findings"`
+	OFIFailures map[string]int      `json:"ofi_failures,omitempty"`
 }
 
 func summarizeNCCL(rows []*report) summary {
-	s := summary{Attempts: len(rows), Findings: map[string]int{}, OFIFailures: map[string]int{}}
+	s := summary{Checks: make(map[string][]string), Attempts: len(rows), Findings: map[string]int{}, OFIFailures: map[string]int{}}
 	for _, r := range rows {
 		s.Streams = max(s.Streams, r.Stream)
 		s.Findings[r.Finding]++
+		if r.Check != "" && !slices.Contains(s.Checks[r.Finding], r.Check) {
+			s.Checks[r.Finding] = append(s.Checks[r.Finding], r.Check)
+		}
 		if r.OFIFailure != "" {
 			s.OFIFailures[r.OFIFailure]++
 		}
@@ -178,6 +182,9 @@ func (s summary) write(w io.Writer, asJSON bool) error {
 	}
 	writeCounts("finding", s.Findings)
 	writeCounts("ofi_failure", s.OFIFailures)
+	for _, name := range slices.Sorted(maps.Keys(s.Checks)) {
+		fmt.Fprintf(&b, "  check[%s] %s\n", name, strings.Join(s.Checks[name], " "))
+	}
 	_, err := io.WriteString(w, b.String())
 	return err
 }

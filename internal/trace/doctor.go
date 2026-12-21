@@ -3,6 +3,7 @@ package trace
 
 import (
 	"bufio"
+	"debug/elf"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,7 +12,7 @@ import (
 	"sort"
 	"strings"
 
-	"efadump/internal/host"
+	"github.com/changhyuni/efadump/internal/host"
 )
 
 type probeCoverage struct {
@@ -183,7 +184,13 @@ func Doctor(t Target, expect string, asJSON bool, out io.Writer) error {
 		fmt.Fprintf(text, "OFI image=%q matched_probes=%d\n", path, len(ps))
 		reportMRProbes(text, ps)
 		if len(ps) == 0 {
-			fmt.Fprintln(text, "No supported function symbols. Use matching --symbols debuginfo or the hook command.")
+			if f, err := elf.Open(path); err == nil {
+				if id := buildID(f); len(id) > 0 && len(id) <= 64 {
+					fmt.Fprintf(text, "GNU build ID=%x\n", id)
+				}
+				f.Close()
+			}
+			fmt.Fprintln(text, "No supported function symbols. Check /usr/lib/debug/.build-id, supply matching --symbols debuginfo or restart with FI_HOOK=trace.")
 		}
 		for _, p := range ps {
 			fmt.Fprintln(text, " ", p.name)

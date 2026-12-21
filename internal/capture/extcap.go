@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//go:build linux
+//go:build linux || darwin
 
 package capture
 
@@ -11,13 +11,14 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime"
 	"strings"
 	"time"
 
 	"golang.org/x/sys/unix"
 
-	"efadump/internal/trace"
-	"efadump/internal/version"
+	"github.com/changhyuni/efadump/internal/trace"
+	"github.com/changhyuni/efadump/internal/version"
 )
 
 const extcapConfig = `arg {number=0}{call=--pid}{display=Host process ID}{type=unsigned}{required=true}{save=false}{tooltip=One workload you administer}
@@ -92,7 +93,9 @@ func extcap(ctx context.Context, args []string, dst, log io.Writer) error {
 	if *interfaces {
 		fmt.Fprintf(dst, "extcap {version=%s}{display=efadump events}\n", version.Current)
 		fmt.Fprintln(dst, "interface {value=efadump-demo}{display=efadump - Demo events (synthetic)}")
-		fmt.Fprintln(dst, "interface {value=efadump-live}{display=efadump - Live EFA events (host PID)}")
+		if runtime.GOOS == "linux" && runtime.GOARCH == "amd64" {
+			fmt.Fprintln(dst, "interface {value=efadump-live}{display=efadump - Live EFA events (host PID)}")
+		}
 		return nil
 	}
 	if *name != "efadump-demo" && *name != "efadump-live" {

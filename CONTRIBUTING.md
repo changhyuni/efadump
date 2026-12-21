@@ -35,7 +35,7 @@ Start in `cmd/efadump/commands.go` to follow a command. Keep process setup and a
 
 The capture pipeline passes an event handler to `trace.Live` or `trace.Demo`. Both feed the same filters and writers. Diagnostic packages can run independently of the capture pipeline.
 
-Keep probe sources in `bpf/`, the Lua dissector in `wireshark/` and cross-component checks in `tests/`. Edit the placement collector in `examples/kubernetes/placement.py`. Make builds the probe object and stages the collector for embedding. Run `make` before using Go tools directly in a fresh checkout.
+Keep probe sources in `bpf/`, the Lua dissector in `wireshark/` and cross-component checks in `tests/`. Edit the placement collector in `examples/kubernetes/placement.py`. The Go module embeds that file directly. `go install ./cmd/efadump` uses the checked-in `internal/trace/trace_bpfel.o` on Linux x86-64. Linux source builds use `make` and the `efadump_local` build tag to compile and test a separate object. For probe changes run `make clean && make CLANG=clang-19 LLVM_STRIP=llvm-strip-19 update-bpf` with the Debian 13 toolchain and review the binary diff with `llvm-objdump-19 -d`. Include the updated object and corresponding C sources together.
 
 ## Test locally
 

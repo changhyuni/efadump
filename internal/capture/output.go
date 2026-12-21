@@ -7,7 +7,7 @@ import (
 	"io"
 	"time"
 
-	"efadump/internal/trace"
+	"github.com/changhyuni/efadump/internal/trace"
 )
 
 type output struct {

@@ -12,22 +12,27 @@ all: bin/efadump
 internal/trace/trace.o: bpf/trace.bpf.c bpf/metadata.h
 	$(CLANG) $(BPF_FLAGS) $(BPF_INCLUDES) -fdebug-prefix-map=$(CURDIR)=. -c $< -o $@
 
-# go:embed only reads files under its package directory.
-internal/placement/placement.py: examples/kubernetes/placement.py
-	cp $< $@
+# A module install embeds the checked-in probe. Source builds test fresh C.
+ifeq ($(shell $(GO) env GOOS GOARCH | paste -sd/ -),linux/amd64)
+EMBEDDED := internal/trace/trace.o
+PROBE_TAG := -tags=efadump_local
+endif
 
-EMBEDDED := internal/trace/trace.o internal/placement/placement.py
-GO_SOURCES := $(shell find cmd internal -name '*.go' ! -name '*_test.go')
+.PHONY: update-bpf
+LLVM_STRIP ?= llvm-strip
+update-bpf: internal/trace/trace.o
+	$(LLVM_STRIP) -g -o internal/trace/trace_bpfel.o $<
+GO_SOURCES := $(shell find cmd internal examples/kubernetes -name '*.go' ! -name '*_test.go')
 
-bin/efadump: $(EMBEDDED) $(GO_SOURCES) go.mod go.sum Makefile | bin
-	CGO_ENABLED=0 $(GO) build -trimpath -buildvcs=false -o $@ ./cmd/efadump
+bin/efadump: $(EMBEDDED) $(GO_SOURCES) examples/kubernetes/placement.py go.mod go.sum Makefile | bin
+	CGO_ENABLED=0 $(GO) build $(PROBE_TAG) -trimpath -buildvcs=false -o $@ ./cmd/efadump
 
 bin:
 	mkdir -p $@
 
 test: $(EMBEDDED) | bin
-	$(GO) test ./...
-	$(GO) vet ./...
+	$(GO) test $(PROBE_TAG) ./...
+	$(GO) vet $(PROBE_TAG) ./...
 	$(CC) -std=c11 -O2 -Wall -Wextra -Werror tests/metadata.c -o bin/metadata-test
 	bin/metadata-test
 	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -Wno-attributes tests/handlers.c -o bin/handlers-test
@@ -63,11 +68,11 @@ test-extcap: bin/efadump
 .PHONY: check dist
 check-format:
 	@test -z "$(wildcard *.go)" || { echo "Place Go files under cmd/ or internal/"; exit 1; }
-	@files=$$(gofmt -l cmd internal) || exit 1; \
+	@files=$$(gofmt -l cmd internal examples/kubernetes) || exit 1; \
 	if [ -n "$$files" ]; then echo "$$files"; exit 1; fi
 
 check: check-format test smoke test-wireshark test-extcap
-	$(GO) test -race ./...
+	$(GO) test $(PROBE_TAG) -race ./...
 
 dist: bin/efadump
 	bash scripts/package.sh

@@ -6,11 +6,13 @@ Contact a maintainer privately or use GitHub private vulnerability reporting if 
 
 ## Trace an authorized workload
 
-Start with a short capture on a test host. Select one host PID and check the loss counters. Driver probes attach to shared kernel functions and filter the target PID inside BPF. Tracing can affect application timing.
+Start with a short capture on a test host. Start with one explicit host PID and check the loss counters. For multiple ranks, validate every selected PID. The `--comm` selector reads Linux task names and process start times. Use `--cgroup` to narrow the selection to an exact cgroup v2 path. These values are selectors and cannot establish authorization. A name alone can match another job. Driver probes attach to shared kernel functions and filter the target PID inside BPF. Tracing can affect application timing.
 
 Review the executable and any Lua plugin before installation. Run Wireshark as an ordinary user. The personal extcap installer grants no additional privileges.
 
 ## Protect capture data
+
+Keep per-attempt `--show-stream-key` JSON and verbose verifier logs private. The former contains hostnames and process IDs. Neither option is required for summary checks. Only use trusted build-ID debug files. The built-in symbol search is local.
 
 Run `doctor --nccl-plugin FILE` as an ordinary user inside the intended workload environment. Use a trusted local ELF file. The check reads dynamic symbols and compares file identities for search candidates from the current process environment. It never loads a plugin, invokes a loader or reads another process's environment. The report omits paths and raw environment values.
 

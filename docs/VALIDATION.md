@@ -1,8 +1,22 @@
 # Validation
 
-**Scope.** The tests cover Linux x86-64, synthetic EFA events and a local libfabric sockets workload. Live EFA attachment, kernel verifier acceptance and tracing overhead on a GPU job remain unverified.
+**Scope.** The Linux x86-64 test suite covers synthetic events, simulated sysfs and local libfabric sockets. A user reported successful two-worker EFA traffic and driver MR capture with a local access-flag fix. The unmodified build had failed kernel verification. This field report does not validate every path in the current build. Repeat live attachment, probe coverage, event loss and overhead checks on the intended EFA worker.
 
 ## Test results
+
+### 0.5.0 preview
+
+The Clang 19.1.7 regression test rejected the earlier driver object because it selected a register offset before the context load. Clang 18 and 19 both passed the direct-load and relocation tests after the fix. The test host used an x86-64 BTF fixture. CI loads the driver programs without attaching them to a workload. To repeat on a dedicated Linux x86-64 test worker with BTF and the required privileges, build the test as an ordinary user and run only the verifier test with elevated privileges.
+
+```bash
+make -B CLANG=clang-19 internal/trace/trace.o
+go test -tags=efadump_local -c -o bin/trace.test ./internal/trace
+sudo env EFADUMP_TEST_VERIFIER=1 ./bin/trace.test -test.v -test.run '^TestDriverVerifier$'
+```
+
+Synthetic NCCL tests cover 16 selections plus 12 isolated diagnostic streams, tagged and untagged lines, a mixed Socket result and both remote rail mismatches. Additional tests cover PID reuse, ambiguous command names, cgroup changes, cancellation, aggregated counter rates, missing fields and PCIe ties. Native macOS CI exercises demo replay and NCCL analysis. The original worker capture and logs are not public fixtures.
+
+### Previous runs
 
 The December 20, 2026 run passed 78 top-level Go tests, race detection, native C checks, 25 offline Kubernetes tests, sockets loopback, TShark replay and synthetic extcap capture. The device tests used simulated sysfs trees. Physical interface enumeration was restricted. Live EFA and Kubernetes tests remain open.
 

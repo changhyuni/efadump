@@ -216,6 +216,75 @@ func (r topologyReport) print(out io.Writer) error {
 	return w.Flush()
 }
 
+type nearestGPU struct {
+	GPU     string   `json:"gpu_pci"`
+	Basis   string   `json:"basis"`
+	Devices []string `json:"devices"`
+}
+
+// Prefer the shortest visible path through a common PCIe bridge, then
+// a shared root, then a known NUMA match. Keep ties and unknowns explicit.
+func nearest(gpu pciEndpoint, efas []pciEndpoint) nearestGPU {
+	row := nearestGPU{GPU: gpu.PCI, Basis: "unknown", Devices: []string{}}
+	best, distance := 0, 0
+	for _, e := range efas {
+		p := compareEndpoints(gpu, e)
+		rank, hops, basis := 0, 0, p.PCIe
+		switch {
+		case p.PCIe == "shared_bridge":
+			rank = 3
+			for i, b := range gpu.Bridges {
+				if b == p.CommonBridge {
+					hops = len(gpu.Bridges) + len(e.Bridges) - 2*(i+1)
+					break
+				}
+			}
+		case p.PCIe == "shared_root":
+			rank = 2
+			hops = len(gpu.Bridges) + len(e.Bridges)
+		case p.NUMA == "same":
+			rank, basis = 1, "same_numa"
+		default:
+			continue
+		}
+		if rank > best || rank == best && hops < distance {
+			row.Devices = row.Devices[:0]
+			row.Basis, best, distance = basis, rank, hops
+		}
+		if rank == best && distance == hops {
+			row.Devices = append(row.Devices, e.Device)
+		}
+	}
+	return row
+}
+
+func (r topologyReport) summary(out io.Writer, asJSON bool) error {
+	var rows []nearestGPU
+	for _, gpu := range r.GPUs {
+		rows = append(rows, nearest(gpu, r.EFAs))
+	}
+	if asJSON {
+		return json.NewEncoder(out).Encode(struct {
+			Schema    string       `json:"schema"`
+			Synthetic bool         `json:"synthetic"`
+			GPUs      []nearestGPU `json:"gpus"`
+		}{"efadump/topology-summary/1", r.Synthetic, rows})
+	}
+	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	if r.Synthetic {
+		fmt.Fprintln(w, "DEMO (synthetic)")
+	}
+	fmt.Fprintln(w, "GPU_PCI\tBASIS\tNEAREST_EFAS")
+	for _, row := range rows {
+		names := strings.Join(row.Devices, ",")
+		if names == "" {
+			names = "-"
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\n", row.GPU, row.Basis, names)
+	}
+	return w.Flush()
+}
+
 // Topology compares GPU and EFA paths under a sysfs root.
 func Topology(args []string, root string, out, log io.Writer) error {
 	fs := flag.NewFlagSet("topology", flag.ContinueOnError)
@@ -241,6 +310,7 @@ func Topology(args []string, root string, out, log io.Writer) error {
 		device, err = NormalizePCI(s)
 		return err
 	})
+	summary := fs.Bool("summary", false, "show the closest visible EFA paths per GPU, including ties")
 	demo := fs.Bool("demo", false, "use a synthetic topology without reading sysfs")
 	asJSON := fs.Bool("json", false, "print one JSON topology report")
 	if err := fs.Parse(args); err != nil {
@@ -275,6 +345,9 @@ func Topology(args []string, root string, out, log io.Writer) error {
 	}
 	if len(r.GPUs) == 0 || len(r.EFAs) == 0 {
 		return errors.New("no visible GPU and EFA pair matches the selection")
+	}
+	if *summary {
+		return r.summary(out, *asJSON)
 	}
 	for _, g := range r.GPUs {
 		for _, e := range r.EFAs {

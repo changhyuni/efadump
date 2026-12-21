@@ -1,4 +1,4 @@
-module efadump
+module github.com/changhyuni/efadump
 
 go 1.23.0
 

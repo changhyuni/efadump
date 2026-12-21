@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"regexp"
 	"slices"
@@ -12,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"efadump/internal/trace"
+	"github.com/changhyuni/efadump/internal/trace"
 )
 
 // Compile a bounded, metadata-only expression once, before opening any capture.
@@ -315,7 +316,24 @@ func textField(key, op, v string) (predicate, error) {
 		get = func(e trace.Event) string { return e.HMEM }
 	}
 	if !ok || v == "" {
-		return nil, fmt.Errorf("invalid %s value %q", key, v)
+		var values string
+		switch key {
+		case "op":
+			values = strings.ToLower(strings.Join(trace.Operations(), ", "))
+		case "provider":
+			values = strings.Join(slices.Sorted(maps.Keys(validProvider)), ", ")
+		case "status":
+			values = "ok, retry, accepted, completion, error"
+		case "source":
+			values = "driver, ofi, hook"
+		case "remote":
+			values = "R, W, RW, none"
+		case "hmem":
+			values = strings.Join(trace.MemoryInterfaces(), ", ")
+		case "tag":
+			values = "a capture-local tag such as m18e70"
+		}
+		return nil, fmt.Errorf("invalid %s value %q (expected %s)", key, v, values)
 	}
 	return func(e trace.Event) bool { value := get(e); return value != "" && (value == v) != (op == "!=") }, nil
 }

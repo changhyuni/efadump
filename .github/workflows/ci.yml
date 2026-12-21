@@ -23,7 +23,7 @@ jobs:
       - name: Install build tools and Wireshark CLI
         run: |
           sudo apt-get update
-          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends build-essential clang binutils linux-libc-dev libbpf-dev tshark
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends build-essential clang clang-18 clang-19 binutils linux-libc-dev libbpf-dev tshark
       - name: Build and run offline tests
         run: |
           make check-format
@@ -35,10 +35,56 @@ jobs:
           go test -race ./...
           make example
           git diff --exit-code -- examples/efadump-demo.pcapng
+      - name: Check the embedded probe and fresh Clang 18 and 19 builds
+        run: |
+          set -euo pipefail
+          GOBIN="$RUNNER_TEMP" go install ./cmd/efadump
+          test "$("$RUNNER_TEMP/efadump" -i demo --count write)" = 2
+          for compiler in embedded clang-18 clang-19; do
+            echo "Verifying $compiler"
+            tags=()
+            if [[ "$compiler" != embedded ]]; then
+              make -B CLANG="$compiler" internal/trace/trace.o
+              tags=(-tags=efadump_local)
+            fi
+            go test "${tags[@]}" -c -o "$RUNNER_TEMP/trace.test" ./internal/trace
+            sudo env EFADUMP_TEST_VERIFIER=1 "$RUNNER_TEMP/trace.test" -test.v \
+              -test.run '^Test(DriverContextLoads|Relocations|DriverVerifier)$'
+          done
       - name: Inspect captures with TShark
         run: make test-wireshark test-extcap
       - name: Build, verify and smoke-test release archive
         run: make dist
+      - name: Smoke test the non-root image
+        run: |
+          docker build --network=none -f scripts/Dockerfile -t efadump:ci bin
+          test "$(docker run --rm --network=none efadump:ci -i demo --count write)" = 2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          name: efadump-preview
+          path: |
+            dist/efadump_*.tar.gz
+            dist/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 14
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "stable"
+      - name: Replay captures and diagnose NCCL on macOS
+        run: |
+          make
+          test "$(./bin/efadump -r examples/efadump-demo.pcapng --count 'write and retry')" = 1
+          ./bin/efadump explain nccl --summary --require-efa < examples/efa-socket/recovered.txt
+          if ./bin/efadump -i driver --pid 1 2> error.log; then exit 1; fi
+          grep -q 'Linux x86-64' error.log
   libfabric:
     runs-on: ubuntu-24.04
     container: debian:trixie
@@ -57,13 +103,14 @@ jobs:
         run: make smoke
   required:
     name: Required checks
-    needs: [build, libfabric]
+    needs: [build, libfabric, macos]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
-      - name: Require both suites
+      - name: Require Linux and macOS suites
         env:
           BUILD: ${{ needs.build.result }}
           LIBFABRIC: ${{ needs.libfabric.result }}
-        run: test "$BUILD" = success && test "$LIBFABRIC" = success
+          MACOS: ${{ needs.macos.result }}
+        run: test "$BUILD" = success && test "$LIBFABRIC" = success && test "$MACOS" = success

@@ -8,35 +8,40 @@ import (
 	"io"
 	"strings"
 
-	"efadump/internal/capture"
-	"efadump/internal/ec2"
-	"efadump/internal/host"
-	"efadump/internal/nccl"
-	"efadump/internal/placement"
-	"efadump/internal/version"
+	"github.com/changhyuni/efadump/internal/capture"
+	"github.com/changhyuni/efadump/internal/ec2"
+	"github.com/changhyuni/efadump/internal/host"
+	"github.com/changhyuni/efadump/internal/nccl"
+	"github.com/changhyuni/efadump/internal/placement"
+	"github.com/changhyuni/efadump/internal/version"
 )
 
 const usage = "efadump v" + version.Current + " | EFA event metadata, UTC\n" + `Usage:
   efadump -D | -L | --version
-  efadump -i driver|ofi|both --pid HOST_PID [--duration 10s] [options] [filter]
+  efadump -i driver|ofi|both --pid HOST_PID [--pid HOST_PID ...] [options] [filter]
+  efadump -i driver|ofi|both --comm NAME [--wait] [--cgroup PATH] [options] [filter]
   efadump -i demo|hook [options] [filter]
   efadump -r FILE | -V FILELIST [options] [filter]
   efadump demo | hook | trace | read | convert [options] [filter]
-  efadump explain nccl [--expect-efa N] [--require-efa] [--summary | --framework FILE] [--json] < job.log
+  efadump explain nccl [--expect-efa N] [--require-efa] [--summary | --framework FILE] [--json] [--show-stream-key] < job.log
   efadump explain placement --expect-efa N [--json] < placement.json
   efadump explain placement --expect-efa N --namespace NS --pod POD --container NAME [--json]
   efadump explain security-groups --interfaces FILE [--json] < groups.json
   efadump explain security-groups --instances ID,ID [--show-ids] [--json]  (read-only AWS CLI v2)
   efadump devices [--json] [--demo]
-  efadump topology [--gpu PCI_ID] [--device RDMA_NAME|PCI_ID] [--json] [--demo]
+  efadump topology [--summary] [--gpu PCI_ID] [--device RDMA_NAME|PCI_ID] [--json] [--demo]
   efadump doctor [--pid HOST_PID] [--lib FILE] [--symbols DEBUG_FILE]
                  [--expect-fabric efa|efa-direct] [--json]
   efadump doctor --nccl-plugin FILE [--json]  (run inside the workload image)
   efadump counters (--device DEVICE ... | --all-efa) [--scope port|device|both]
                    [--port 1] [--interval 1s] [--samples 10] [--json]
+                   [--sum] [--fields NAMES] [--nonzero] [--gb-per-sec]
 
 Select:
-  -B KiB                live ring, power of two from 4 to 262144 (4096 default)
+  --comm NAME           exact task name, use --wait [--wait-timeout 30s] for startup
+  --cgroup PATH         exact v2 path, --expect-pids N waits for N names with --wait
+  --pid HOST_PID        up to 16 explicit live PIDs, one PID for a hook
+  -B KiB                per-PID live ring, power of two from 4 to 262144 (4096 default)
   --duration TIME       live window, 0 until interrupted or PID exits
   -c N                  stop after N matching events
   -F FILE               read one filter, # starts a comment
@@ -48,13 +53,13 @@ Select:
 
 Display:
   --json | --count      JSON Lines or just the match count
-  -q | -v/-vv/-vvv      brief or expanded text
+  -q | -v/-vv/-vvv      brief or expanded text, -vv includes full verifier errors
   -t/-tt/-ttt/-tttt/-ttttt  none, epoch, previous delta, date, first delta
   --nano | --micro      timestamp display precision
   -# | --number         number displayed events
   -A/-x/-X              normalized metadata in ASCII, hex, or both
   -n/-nn -l -U          numeric output and immediate writes are the default
-  --mr-summary          driver registration/lifetime counters on stderr
+  --mr-summary          driver lifetime and registration path totals on stderr
 
 Save:
   -w FILE               new pcapng file, - for stdout
@@ -74,6 +79,7 @@ Examples:
   efadump -i demo -w - | wireshark -k -i -
   efadump trace --pid 1234 --layer driver --mr-summary
 
+Live tracing requires Linux x86-64. Replay and explain also support macOS.
 Only efadump Upper PDU captures are supported. Filters examine event fields.
 No network payload, raw addresses or RDMA keys are captured.
 `

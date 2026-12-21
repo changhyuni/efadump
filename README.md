@@ -20,9 +20,9 @@
   <a href="CONTRIBUTING.md">Contributing</a>
 </p>
 
-efadump traces memory registrations and libfabric calls for a single process on AWS Elastic Fabric Adapter (EFA). It uses eBPF to collect host events. Apply tcpdump-style filters in the terminal or save events to a pcapng file.
+efadump traces memory registrations and libfabric calls for selected processes on AWS Elastic Fabric Adapter (EFA). It uses eBPF to collect host events. Apply tcpdump-style filters in the terminal or save events to a pcapng file.
 
-**v0.4.0 preview for Linux x86-64.** [Tests](docs/VALIDATION.md) cover synthetic events and local libfabric traffic. Live tracing on EFA hardware still needs validation.
+**v0.5.0 preview.** Trace on Linux x86-64. Replay captures and analyze logs on Linux or macOS. Review [validation coverage](docs/VALIDATION.md) before tracing a training job.
 
 ## Quick start
 
@@ -31,6 +31,18 @@ Inspect two 1 MiB WRITE calls in a synthetic capture. You can try it without an 
 **In Wireshark**, [download the sample capture](https://raw.githubusercontent.com/changhyuni/efadump/main/examples/efadump-demo.pcapng) and apply `json.value.string == "WRITE"`. Narrow it to the retry with `frame.comment contains "RETRY"`. Both filters work without a plugin.
 
 **In the terminal**, replay the same [six events](examples/efadump-demo.pcapng) with the local binary.
+
+<details>
+<summary>Install with Go on Linux or macOS</summary>
+
+With Go 1.23 or later, install the current development build and use `efadump` in place of `./bin/efadump`. Download the sample separately or use `efadump -i demo`.
+
+```bash
+go install github.com/changhyuni/efadump/cmd/efadump@main
+efadump -i demo -ttt -q 'write'
+```
+
+</details>
 
 <details>
 <summary>Build the CLI on Debian or Ubuntu</summary>
@@ -76,6 +88,8 @@ PID=12345
 sudo ./bin/efadump -i driver --pid "$PID" --duration 5s --mr-summary
 ```
 
+For a training job, [wait for a process or select multiple ranks](docs/USAGE.md#select-training-processes). Use `topology --summary` for a row per GPU and [sum the selected port counters](docs/USAGE.md#inspect-port-counters) during a repeat run.
+
 Use `-i both` to include libfabric calls when [provider symbols](docs/USAGE.md#check-provider-symbols) are available. Captures contain host event metadata. They exclude raw SRD packets, application payloads, virtual addresses and RDMA keys.
 
 [Capture sources](docs/USAGE.md#choose-a-source) · [Filters](docs/USAGE.md#filters) · [File rotation](docs/USAGE.md#rotate-files) · [Wireshark and extcap](docs/USAGE.md#wireshark)
@@ -95,6 +109,7 @@ Omit `--summary` for per-attempt findings. Add `--require-efa` to exit with stat
 | NCCL selected Socket on some workers | [Check plugin discovery](docs/USAGE.md#diagnose-nccl-socket-fallback) or [compare Pod logs](https://github.com/changhyuni/efadump/tree/main/examples/kubernetes#check-nccl-logs-by-pod) |
 | NCCL initialized but the first collective failed | [Check peer connectivity and EC2 security groups](docs/USAGE.md#diagnose-a-two-worker-efa-connection) |
 | NCCL found the NICs but could not group them | [Inspect topology and SENDRECV fallback](docs/USAGE.md#diagnose-an-empty-efa-topology-group) |
+| The peers report different rail counts | [Compare OFI data and control rails](docs/USAGE.md#diagnose-a-rail-mismatch) |
 | A Pod sees fewer EFAs than expected | [Check the container allocation](docs/USAGE.md#check-an-efa-allocation-on-kubernetes) |
 | A GPU and an adapter appear far apart | [Compare PCIe paths and NUMA nodes](docs/USAGE.md#compare-gpu-and-efa-placement) |
 | Retries increased during a job | [Sample hardware counters](docs/USAGE.md#inspect-port-counters) and [interpret completion errors](docs/USAGE.md#interpret-completion-errors) |

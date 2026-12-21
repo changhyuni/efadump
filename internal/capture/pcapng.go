@@ -14,8 +14,8 @@ import (
 	"strings"
 	"time"
 
-	"efadump/internal/trace"
-	"efadump/internal/version"
+	"github.com/changhyuni/efadump/internal/trace"
+	"github.com/changhyuni/efadump/internal/version"
 )
 
 // The file contains attributed events, never fabricated Ethernet/IP frames.

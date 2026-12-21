@@ -15,7 +15,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"efadump/internal/trace"
+	"github.com/changhyuni/efadump/internal/trace"
 )
 
 func demoBytes(t *testing.T) []byte {
