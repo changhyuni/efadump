@@ -13,8 +13,8 @@ import (
 	"strings"
 	"testing"
 
-	"efadump/internal/testutil"
-	"efadump/internal/version"
+	"github.com/changhyuni/efadump/internal/testutil"
+	"github.com/changhyuni/efadump/internal/version"
 )
 
 func TestCLI(t *testing.T) {
