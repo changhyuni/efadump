@@ -41,6 +41,7 @@ func counterNames(scope string) []string {
 }
 
 type counterConfig struct {
+	counterView
 	devices       []string
 	scope         string
 	allEFA        bool
@@ -49,6 +50,10 @@ type counterConfig struct {
 }
 
 func (c *counterConfig) flags(f *flag.FlagSet) {
+	f.BoolVar(&c.sum, "sum", false, "print one complete total per scope and sweep")
+	f.BoolVar(&c.nonzero, "nonzero", false, "omit zero deltas")
+	f.BoolVar(&c.rate, "gb-per-sec", false, "show decimal GB/s for byte counters")
+	f.Func("fields", "comma-separated counter names", c.selectFields)
 	f.Func("device", "EFA device name, repeat for multiple devices", func(name string) error {
 		if !devName.MatchString(name) {
 			return errors.New("invalid RDMA device name")
@@ -107,20 +112,25 @@ func delta(prev, now map[string]uint64, names []string) (map[string]uint64, []st
 }
 
 type counterRow struct {
-	At          time.Time         `json:"time"`
-	Scope       string            `json:"scope"`
-	Device      string            `json:"device"`
-	Port        int               `json:"port,omitempty"`
-	LifespanMS  *uint64           `json:"lifespan_ms,omitempty"`
-	MayBeCached bool              `json:"may_be_cached,omitempty"`
-	WindowNS    int64             `json:"window_ns"`
-	Delta       map[string]uint64 `json:"delta"`
-	Reset       []string          `json:"reset,omitempty"`
-	Missing     []string          `json:"missing,omitempty"`
+	At          time.Time          `json:"time"`
+	Scope       string             `json:"scope"`
+	Device      string             `json:"device"`
+	Port        int                `json:"port,omitempty"`
+	LifespanMS  *uint64            `json:"lifespan_ms,omitempty"`
+	MayBeCached bool               `json:"may_be_cached,omitempty"`
+	WindowNS    int64              `json:"window_ns,omitempty"`
+	MinWindow   int64              `json:"min_window_ns,omitempty"`
+	MaxWindow   int64              `json:"max_window_ns,omitempty"`
+	Devices     int                `json:"devices,omitempty"`
+	GBPerSec    map[string]float64 `json:"gb_per_sec,omitempty"`
+	Delta       map[string]uint64  `json:"delta"`
+	Reset       []string           `json:"reset,omitempty"`
+	Missing     []string           `json:"missing,omitempty"`
 }
 
 type counterWindow struct {
 	device, dir string
+	names       []string
 	port        int
 	at          time.Time
 	last        map[string]uint64
@@ -131,10 +141,13 @@ func (w *counterWindow) sample() (counterRow, error) {
 	if w.port != 0 {
 		scope, label = "port", fmt.Sprintf("%s/%d", w.device, w.port)
 	}
-	names := counterNames(scope)
+	names := w.names
+	if len(names) == 0 {
+		names = counterNames(scope)
+	}
 	current, err := snapshot(w.dir, names)
 	if err != nil {
-		return counterRow{}, fmt.Errorf("%s %s: %w", scope, label, err)
+		return counterRow{}, fmt.Errorf("%s %s: %w. %s", scope, label, err, counterHint())
 	}
 	now := time.Now()
 	row := counterRow{At: now.UTC(), Scope: scope, Device: w.device, Port: w.port}
@@ -168,11 +181,19 @@ func (r counterRow) write(dst io.Writer, asJSON bool) error {
 		label += "/" + strconv.Itoa(r.Port)
 	}
 	line := fmt.Sprintf("%s %s=%s window=%.3fs", r.At.Format("15:04:05.000Z"), r.Scope, label, float64(r.WindowNS)/1e9)
-	if r.MayBeCached {
+	if r.Devices > 0 {
+		line = fmt.Sprintf("%s %s=%s devices=%d window=%.3f..%.3fs", r.At.Format("15:04:05.000Z"), r.Scope, label, r.Devices, float64(r.MinWindow)/1e9, float64(r.MaxWindow)/1e9)
+	}
+	if r.MayBeCached && r.LifespanMS == nil {
+		line += " may_be_cached=true"
+	}
+	if r.MayBeCached && r.LifespanMS != nil {
 		line += fmt.Sprintf(" may_be_cached=true lifespan_ms=%d", *r.LifespanMS)
 	}
 	for _, m := range counterNames(r.Scope) {
-		if n, ok := r.Delta[m]; ok {
+		if v, ok := r.GBPerSec[m]; ok {
+			line += fmt.Sprintf(" %s=%.3fGB/s", m, v)
+		} else if n, ok := r.Delta[m]; ok {
 			line += fmt.Sprintf(" %s=+%d", m, n)
 		}
 	}
@@ -221,7 +242,7 @@ func checkEFASelection(root string, names []string) error {
 			return err
 		}
 		if !ok {
-			return fmt.Errorf("%s: cannot verify EFA driver binding, run efadump devices on the worker", name)
+			return fmt.Errorf("%s: cannot verify EFA driver binding. %s", name, counterHint())
 		}
 	}
 	return nil
@@ -233,6 +254,9 @@ func sampleCounters(ctx context.Context, root string, c counterConfig, dst io.Wr
 	}
 	if c.allEFA == (len(c.devices) > 0) || c.port <= 0 || c.samples <= 0 || c.interval <= 0 {
 		return errors.New("select --device or --all-efa and positive port, samples and interval")
+	}
+	if err := c.validate(c.scope); err != nil {
+		return err
 	}
 	if c.allEFA {
 		names, err := efaDevices(root)
@@ -246,13 +270,13 @@ func sampleCounters(ctx context.Context, root string, c counterConfig, dst io.Wr
 	}
 	var windows []counterWindow
 	for _, dev := range c.devices {
-		if c.scope != "device" {
+		if names := c.selected("port"); c.scope != "device" && len(names) > 0 {
 			dir := filepath.Join(root, dev, "ports", strconv.Itoa(c.port), "hw_counters")
-			windows = append(windows, counterWindow{device: dev, port: c.port, dir: dir})
+			windows = append(windows, counterWindow{device: dev, names: names, port: c.port, dir: dir})
 		}
-		if c.scope != "port" {
+		if names := c.selected("device"); c.scope != "port" && len(names) > 0 {
 			dir := filepath.Join(root, dev, "hw_counters")
-			windows = append(windows, counterWindow{device: dev, dir: dir})
+			windows = append(windows, counterWindow{device: dev, names: names, dir: dir})
 		}
 	}
 	for i := range windows {
@@ -278,6 +302,10 @@ func sampleCounters(ctx context.Context, root string, c counterConfig, dst io.Wr
 				return err
 			}
 			rows[j] = row
+		}
+		rows, err := c.present(rows)
+		if err != nil {
+			return err
 		}
 		for _, row := range rows {
 			if err := row.write(dst, asJSON); err != nil {

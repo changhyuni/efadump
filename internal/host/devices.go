@@ -23,6 +23,17 @@ const RDMARoot = "/sys/class/infiniband"
 var devName = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$`)
 var errNoEFA = errors.New("no visible devices bound to the EFA driver, check the worker's sysfs view")
 
+// PID 1 may be a container init. Equality alone cannot prove host visibility.
+func counterHint() string {
+	msg := "Check the worker's RDMA sysfs view and permissions. In Kubernetes verify hostNetwork for the diagnostic Pod."
+	self, e1 := os.Stat("/proc/self/ns/net")
+	init, e2 := os.Stat("/proc/1/ns/net")
+	if e1 == nil && e2 == nil && !os.SameFile(self, init) {
+		return "The network namespace differs from PID 1. " + msg
+	}
+	return msg
+}
+
 // RDMA names can change. Only the driver link establishes an EFA binding.
 func efaBound(root, name string) (bool, error) {
 	if !devName.MatchString(name) {
@@ -41,7 +52,7 @@ func efaBound(root, name string) (bool, error) {
 func efaDevices(root string) ([]string, error) {
 	entries, err := os.ReadDir(root)
 	if err != nil {
-		return nil, fmt.Errorf("cannot enumerate RDMA devices: %w", err)
+		return nil, fmt.Errorf("cannot enumerate RDMA devices: %w. %s", err, counterHint())
 	}
 	var names []string
 	for _, entry := range entries {
@@ -54,7 +65,7 @@ func efaDevices(root string) ([]string, error) {
 		}
 	}
 	if len(names) == 0 {
-		return nil, errNoEFA
+		return nil, fmt.Errorf("%w. %s", errNoEFA, counterHint())
 	}
 	return names, nil
 }
@@ -216,6 +227,14 @@ func Devices(args []string, root string, out, log io.Writer) error {
 		r.EFAs, err = hostDevices(root)
 		if err != nil {
 			return err
+		}
+	}
+	if !*demo {
+		for _, d := range r.EFAs {
+			if len(d.Ports) == 0 || slices.ContainsFunc(d.Ports, func(p efaPort) bool { return len(p.Counters) == 0 }) {
+				fmt.Fprintln(log, "EFA port counters unavailable for one or more devices.", counterHint())
+				break
+			}
 		}
 	}
 	if *asJSON {
