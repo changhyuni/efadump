@@ -86,6 +86,9 @@ EOF
     test "$rc" = 1
     grep -q 'socket_selected=1' "$tmp/both"
     grep -q 'efa_selected=2' "$tmp/both"
+    bash "$demo/check-pods.sh" --mpirun 2 training trainer worker-1 > "$tmp/launcher"
+    if bash "$demo/check-pods.sh" --mpirun 3 training trainer worker-1 > "$tmp/missing" 2>&1; then exit 1; fi
+    grep -q stream_count_mismatch "$tmp/missing"
     if bash "$demo/check-pods.sh" training trainer worker-2 > "$tmp/truncated"; then
         exit 1
     fi
