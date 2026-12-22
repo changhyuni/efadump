@@ -78,6 +78,13 @@ func TestPlacementEvidenceLimits(t *testing.T) {
 	check("efa_request_shortfall", "minimum_shortfall")
 	request = "10"
 	check("request_only", "efa_count_met")
+	capacity := 8
+	p.NodeAllocatable = &capacity
+	check("efa_node_capacity_shortfall", "efa_count_met")
+	capacity = 16
+	check("efa_node_capacity_sufficient", "efa_count_met")
+	check("node_allocatable_efa=16", "process_visibility=confirmed")
+	p.NodeAllocatable = nil
 	p.Requests["vpc.amazonaws.com/efa"] = nil
 	check("insufficient_evidence", "efa_count_met")
 }

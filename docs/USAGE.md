@@ -28,7 +28,7 @@ The last step installs `efadump` and its [manual](efadump.1) for the current use
 **From a release archive.** Download the archive and `SHA256SUMS` from the same release. Verify the checksum before extracting the archive.
 
 ```bash
-name=efadump_0.5.0_linux_amd64
+name=efadump_0.6.0_linux_amd64
 grep -F "  $name.tar.gz" SHA256SUMS | sha256sum -c -
 tar -xzf "$name.tar.gz"
 cd "$name"
@@ -133,6 +133,22 @@ sudo ./bin/efadump -i driver --comm all_reduce_perf --cgroup /training/worker-a 
 The selector takes one snapshot. It checks identity before attachment and never follows new processes or restarts. For OFI it waits for a visible mapped library when `--wait` is set. Discovery is best effort. The first registration can happen before attachment. Use a workload barrier and wait for each `tracing host pid=` line when full initialization coverage matters.
 
 Select up to 16 PIDs. Each target has independent probes, maps, a ring of `-B` KiB and its own capture interval. The combined ring limit is 256 MiB. Measure tracing overhead. Output follows arrival order across ranks. Filter by PID before comparing timings. A setup failure stops the group. On verifier rejection, add `-vv` to print the full available log to stderr. Keep diagnostics private.
+
+### Limit OFI overhead
+
+For NCCL buffer registration, start with `-i driver`. To compare provider requests with driver registrations, add only the MR functions. This example waits for eight matching host processes in one Pod on a Linux cgroup v2 worker. Set `POD_UID` to the Pod's `metadata.uid`.
+
+```bash
+sudo ./bin/efadump -i both --ofi-ops mr --comm all_reduce_perf \
+  --pod-uid "$POD_UID" --expect-pids 8 --wait --wait-timeout 90s \
+  --duration 0 --mr-summary -w job.pcapng
+```
+
+Use one of `--cgroup` (exact path), `--cgroup-prefix` (a directory and its descendants) or `--pod-uid` (a Pod component in cgroupfs or systemd paths) with `--comm`. The latter two work before the container ID is known. A replacement Pod needs a new UID. The tracing process must see the host tasks and their unified cgroup paths. See the [Kubernetes example](https://github.com/changhyuni/efadump/tree/main/examples/kubernetes#trace-a-pod-before-the-ranks-start).
+
+`--ofi-ops` takes a comma-separated list of `mr`, `write`, `read`, `send`, `recv`, `tsend` and `trecv`. It limits OFI attachment only. An operation or source filter can narrow the set further. For example, `-i both --pid 12345 'mr'` avoids data probes. The full filter still runs on returned events. Predicates that need runtime data such as bytes or return codes cannot eliminate probes on their own.
+
+Unfiltered `-i both` and `-i ofi` still trace all supported operations. On a busy job this can reduce throughput, fill the ring and grow the capture rapidly. Compare the selected and available function counts on stderr. Check loss and use a short window for data operations. A quiet driver trace can also indicate that libfabric was absent at attachment. Check the final NCCL network and library load time.
 
 ### Check provider symbols
 
@@ -297,7 +313,9 @@ kubectl logs -n training worker-0 -c trainer |
 
 `--require-efa` prints the full result before returning status 1 if any observed attempt fails the check. Each attempt needs `efa_selected` or `efa_sendrecv_fallback` as its finding, no OFI initialization or queue failure and a confirmed minimum if `--expect-efa N` is set. A connection error can therefore count as both an EFA selection and a failed check. `efa_checks_failed` reports that count even without the exit-status option. Use `--framework` with per-attempt output only.
 
-This check cannot detect missing processes, prove that initialization completed or verify data delivery. Compare the observed streams with the launch plan. Inspect the original job exit status. Run the [multi-Pod example](https://github.com/changhyuni/efadump/tree/main/examples/kubernetes#check-nccl-logs-by-pod) for separate reports.
+For a launcher log with one identifiable stream per rank, run `efadump explain nccl --summary --expect-streams 16 --require-efa < job.log`. A count mismatch or a recognized MPI abort fails the check even when `efa_checks_failed=0`. The latter counts failed attempts only. A killed rank can leave `efa_selected=16` alongside `job_failure=mpi_job_aborted`. Keep the launcher's stderr with the NCCL log. Stream counts alone cannot prove rank identity or delivery. Check the original exit status.
+
+NET records without a final network selection may lack INIT lines. Repeat with `NCCL_DEBUG_SUBSYS=INIT,NET,ENV`. If NCCL explicitly reports `NCCL_NET_PLUGIN=none`, the report flags disabled external plugins. Confirm the launcher's intent before investigating the library search path. Run the [multi-Pod example](https://github.com/changhyuni/efadump/tree/main/examples/kubernetes#check-nccl-logs-by-pod) for separate reports.
 
 #### Identify the failure stage
 
@@ -403,7 +421,7 @@ Without the three names the command reads one `efadump/placement/1` snapshot up 
 - `allocated_net` counts unique `dra.net` assignments referenced by the selected container. This is an upper bound on EFAs from those claims. `recognized_efa` requires the EFA product name. Missing or incomplete inventory can leave node counts unknown.
 - If `published_efa` meets the target but assignments fall short, inspect claim requests, DeviceClass selectors and sharing policy. If the published count is low, run `efadump devices` on the same worker and review DRANET discovery filters.
 - `unknown_efa4` counts node entries with the Amazon vendor, an unknown product name, subsystem `efa4` and RDMA enabled. A discovery filter can remove these entries before publication. A zero count cannot rule that out. Compare the driver image with the [PCI ID update](https://github.com/kubernetes-sigs/dranet/pull/443) and verify refreshed slices and a new test allocation before rolling out a change.
-- With the EFA device plugin, `efa_request_shortfall` or `request_only` describes the requested count, including the limit when the request is omitted. `mixed_evidence` keeps plugin and DRA counts separate. `insufficient_evidence` means the snapshot contains no usable EFA assignment or request.
+- With the EFA device plugin, `efa_request_shortfall` means the request falls below the target. If the request meets the target, the helper tries to read the assigned Node. `efa_node_capacity_sufficient` and `efa_node_capacity_shortfall` compare the request with `node_allocatable_efa`. This is advertised capacity. Free devices, assignment and process visibility remain unknown. Without usable Node data the result stays `request_only`. `mixed_evidence` keeps plugin and DRA counts separate. `insufficient_evidence` means the snapshot contains no usable EFA assignment or request.
 
 The inspector supports explicit DRA claims and node-local `resource.k8s.io/v1` slices. Check other drivers, implicit claims and process access separately. Recheck after rescheduling. See [EFA device management on EKS](https://docs.aws.amazon.com/eks/latest/userguide/device-management-efa.html).
 
@@ -463,7 +481,7 @@ Each cross-worker interface pair needs at least one shared security group with a
 | `split_self_rules` | The two directions appear in different groups. Check the workload's intended shared group. |
 | `self_rules_present` | Check peer progress, provider errors and port counters during a controlled transfer. |
 
-The `efadump/security-groups/1` report counts `covered_pairs` and `interface_pairs`. For a gap, `finding` describes the first uncovered pair. `first_gap.interface_indices` and `first_gap.shared_groups[].index` refer to zero-based positions in the two input arrays. AWS response order can change. Use local snapshots to inspect the exact indexed entries. By default the report omits resource IDs. With `--instances`, add `--show-ids` for the first uncovered pair’s interface and shared group IDs. Keep that output private. A zero exit status indicates successful analysis. Check the finding separately.
+The `efadump/security-groups/1` report counts `covered_pairs` and `interface_pairs`. For a gap, `finding` describes the first uncovered pair. `first_gap.interface_indices` and `first_gap.shared_groups[].index` refer to zero-based positions in the two input arrays. AWS response order can change. Use local snapshots to inspect the exact indexed entries. By default the report omits resource IDs. With `--instances`, add `--show-ids` for the first uncovered pair’s interface and shared group IDs. Keep that output private. By default, a zero exit status indicates successful analysis. Add `--require-self-rules` to return status 1 after printing any uncovered pair. For example, run `efadump explain security-groups --interfaces interfaces.json --require-self-rules < groups.json`.
 
 If a rule is missing, review the intended workload group with its owner. Scope the source and destination to that group. Avoid opening public access. After an approved change, repeat the check with fresh data, then rerun the same two-node all-reduce with correctness checks. Compare port deltas on both workers. The [two-worker host-memory test](https://github.com/changhyuni/efadump/tree/main/examples/kubernetes) can help isolate transport issues from GPU work.
 
@@ -477,7 +495,7 @@ To watch total transmit and receive throughput in decimal GB/s with error counts
 ./bin/efadump counters --all-efa --scope device --fields reg_mr_err,create_cq_err --nonzero
 ```
 
-`--fields` restricts sysfs reads. `--nonzero` hides zero deltas while keeping reset and missing indicators. `--gb-per-sec` converts byte counters to decimal GB/s in text. JSON keeps raw deltas and adds `gb_per_sec`. `--sum` adds the individual measured rates per sweep and keeps port and device scopes separate. Each total includes the selected device count and window bounds. Missing or reset fields suppress that total. Check cache warnings before using rates. A device command counter can include the cost of sampling itself.
+`--fields` restricts sysfs reads. `--nonzero` hides zero deltas and empty rows while keeping reset and missing indicators. `--gb-per-sec` converts byte counters to decimal GB/s in text. JSON keeps raw deltas and adds `gb_per_sec`. `--sum` adds the individual measured rates per sweep and keeps port and device scopes separate. Each total includes the selected device count and window bounds. Missing or reset fields suppress that total. Check cache warnings before using rates. A device command counter can include the cost of sampling itself.
 
 Compare TX and RX separately over the same interval. NCCL bus bandwidth describes a collective and cannot be equated with an individual interface's throughput. In a Pod, inaccessible counters can reflect the network namespace, sysfs visibility or driver support. See [Kubernetes counter visibility](https://github.com/changhyuni/efadump/tree/main/examples/kubernetes#check-counter-visibility).
 
@@ -612,20 +630,51 @@ The standalone `cq_err` term selects CQ_ERR events. A numeric comparison checks 
 
 The numeric fields remain available for unknown codes and other providers. These hints do not identify the failed submission or prove a root cause.
 
+### Compare registrations with port activity
+
+On the same worker, start per-port sampling in another terminal before the workload. Keep it running through the collective. Choose an interval longer than the counter cache lifetime. Keep both byte counters and omit `--sum` and `--nonzero`.
+
+```bash
+./bin/efadump counters --all-efa --fields tx_bytes,rx_bytes \
+  --interval 1s --samples 120 --json > ports.jsonl
+```
+
+Capture driver registrations through teardown. Then compare the capture with the counter file. Omit `--pid` to consider all captured processes.
+
+```bash
+./bin/efadump explain mr -r job.pcapng --pid 12345 --counters ports.jsonl --json
+```
+
+The `efadump/mr-evidence/1` report uses the longest successfully paired driver MR. It counts only complete port intervals inside that lifetime and excludes cached, reset and incomplete samples. Each port contributes its own windows. Check that the inputs cover the same worker and time range.
+
+| Finding | Interpretation |
+| --- | --- |
+| `port_activity_observed` | TX or RX bytes changed during the MR lifetime. Other jobs can contribute. |
+| `no_port_delta` | Usable samples showed no byte change. Check which ports and times were covered. |
+| `no_usable_samples` | No full sample qualified. A short registration can fit between samples. |
+| `registration_only` | A paired registration exists and no counter file was supplied. |
+| `no_paired_window` or `no_driver_mrs` | Check the PID, timing, loss, caching and selected capture layer. |
+| `synthetic` | The capture contains simulated registration data. |
+
+`job_traffic` stays `unconfirmed`. A single-node run may register memory briefly. A two-node run may keep buffers registered throughout training. Neither count nor duration identifies a transport. Compare the final NCCL selection, peer counters and collective result on isolated workers.
+
 ### Pair memory regions
 
 ```bash
 ./bin/efadump -r job.pcapng --mr-summary 'driver and mr'
+./bin/efadump -r job.pcapng --mr-summary 'pid = 12345 and mr_reg'
 ```
 
 The demo has one successful registration and one matching close. `mr_max_ns=3698000` represents 3.698 ms between the two driver returns.
 
-Pairing uses PID, temporary tag and synthetic status. It runs before display filters and resets at each input file and pcapng section. A short capture, event loss or `-c` can leave registrations open. An unmatched registration alone cannot establish a memory leak.
+Pairing uses PID, temporary tag and synthetic status. PID constraints apply to both ends before other display filters. For example, `pid = 12345 and mr_reg` still pairs deregistrations for that PID. An OR branch that can match any PID keeps all candidates. Pairing resets at each input file and pcapng section. A short capture, event loss or `-c` can leave registrations open. An unmatched registration alone cannot establish a memory leak.
 
 | Counter | Meaning |
 | --- | --- |
 | `mr_reg`, `mr_dmabuf` | Successful driver returns split by registration path |
 | `mr_reg_bytes`, `mr_dmabuf_bytes` | Sum of registered lengths per path, or `unknown` for missing sizes or overflow |
+| `mr_reg_span` | Time between the earliest and latest successful registrations in scope |
+| `mr_dereg_einval` | Deregistrations returning -22. Check for a killed rank or process teardown. These failures leave the MR open. |
 | `mr_max` | Rounded duration for human readers. `mr_max_ns` retains full precision. |
 | `mr_registered`, `mr_paired` | Successful driver registrations and observed pairs |
 | `mr_unpaired`, `mr_unmatched_close` | Registrations without a close and closes without a registration |
@@ -664,6 +713,6 @@ For Lua alone, copy [efadump.lua](../wireshark/efadump.lua) to the personal Lua 
 - **No driver events.** Start tracing before registration. A provider cache can satisfy later calls without a new driver registration.
 - **No provider symbols.** Check the mapped library and debug build ID. Use `driver` or the trace hook if the provider was stripped.
 - **Missing records.** Inspect `ring_dropped`, `map_failures`, `orphan_exits`, `bad_metadata` and `stale_calls`. Zero counts cannot rule out missing symbols or work initiated on the device.
-- **High overhead.** Use a short window and a single layer. Display filters run in user space after the BPF PID check.
+- **High overhead.** Start with the driver or [limit OFI overhead](#limit-ofi-overhead) using `--ofi-ops mr`.
 
 See [Validation](VALIDATION.md) for the single-node hardware test and [Security](../SECURITY.md) for capture handling.

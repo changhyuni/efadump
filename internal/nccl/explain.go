@@ -13,10 +13,11 @@ import (
 	"strings"
 )
 
-const Usage = `Usage: efadump explain nccl [--expect-efa N] [--require-efa] [--summary | --framework FILE] [--json] [--show-stream-key] < job.log
+const Usage = `Usage: efadump explain nccl [--expect-efa N] [--require-efa] [--expect-streams N] [--summary | --framework FILE] [--json] [--show-stream-key] < job.log
   Compare reported EFA NICs to a per-process minimum. Use --summary to count
   selections across attempts. Use --require-efa to fail after reporting any
   attempt with an unconfirmed EFA selection, a shortfall or a recognized error.
+  Use --expect-streams N with --summary for logs collected by a single launcher.
   Use --show-stream-key with per-attempt JSON only. Avoid sharing host and PID data.
   Use --framework to check a trusted library for exported hwloc symbols.
 `
@@ -55,11 +56,12 @@ type railMismatch struct {
 }
 
 type report struct {
-	StreamKey string        `json:"stream_key,omitempty"`
-	Rail      *railMismatch `json:"rail_mismatch,omitempty"`
-	key       string
-	Stream    int `json:"stream"`
-	Attempt   int `json:"attempt"`
+	JobFailure string        `json:"job_failure,omitempty"`
+	StreamKey  string        `json:"stream_key,omitempty"`
+	Rail       *railMismatch `json:"rail_mismatch,omitempty"`
+	key        string
+	Stream     int `json:"stream"`
+	Attempt    int `json:"attempt"`
 	transportEvidence
 	Network         string        `json:"network"`
 	Provider        string        `json:"provider"`
@@ -81,8 +83,8 @@ type report struct {
 	Finding         string        `json:"finding"`
 	Check           string        `json:"check"`
 
-	pluginStart, commStart, topology, conflict, pluginFailed bool
-	retry                                                    retryStage
+	pluginStart, commStart, topology, conflict, pluginFailed, netLog bool
+	retry                                                            retryStage
 }
 
 func (r *report) record(dst *string, value string) {
@@ -260,9 +262,15 @@ func (r *report) conclude() {
 	case r.Network == "ib" || r.Network == "other" || r.Network == "libfabric" && r.Provider == "other":
 		r.Finding = "other_transport"
 		r.Check = "Check network and provider selection for this workload."
+	case r.Network == "unknown" && r.PluginDisabled:
+		r.Finding = "insufficient_evidence"
+		r.Check = r.transportCheck() + " Collect the INIT network selection line."
 	case r.Network == "unknown" && (r.NetPlugin == "not_found" || r.NetPlugin == "unsupported" || r.NetPlugin == "load_error"):
 		r.Finding = "net_plugin_" + r.NetPlugin
 		r.Check = r.transportCheck() + " Collect the final Using network line."
+	case r.Network == "unknown" && !r.commStart && r.Initialization == "unknown" && (r.netLog || r.SocketInterface):
+		r.Finding = "insufficient_evidence"
+		r.Check = "NET without an INIT network selection. Collect NCCL_DEBUG=INFO NCCL_DEBUG_SUBSYS=INIT,NET and look for Using network."
 	case r.SocketInterface:
 		r.Finding = "insufficient_evidence"
 		r.Check = "Socket interfaces were enumerated. Collect the final Using network line or a channel route."
@@ -330,6 +338,36 @@ func (r *report) evidence() bool {
 		r.SocketForced || r.SocketChannel || r.Protocol != ""
 }
 
+// Launcher diagnostics describe the job as a whole, not a particular
+// host:PID[device]. Never turn a launcher line into an extra NCCL stream.
+const abortCheck = "MPI reported a failed job. Inspect the first rank exit, signal or MPI_ABORT event before retrying."
+
+var (
+	mpiPrefix       = regexp.MustCompile(`^(?:\[[^]\r\n]{1,96}\]\s*)?(?:mpirun|mpiexec|orterun|prterun)(?:\.openmpi)?(?:\s+|:\s*)`)
+	mpiRankExit     = regexp.MustCompile(`^noticed that process rank [0-9]+ .*exited on signal [1-9][0-9]*\b`)
+	mpiImproperExit = regexp.MustCompile(`^has exited due to process rank [0-9]+ .*exiting improperly\b`)
+	mpiAbort        = regexp.MustCompile(`^(?:\[[^]\r\n]{1,96}\]\s*)?mpi_abort was invoked on rank [0-9]+\b`)
+)
+
+func launcherFailure(line string) bool {
+	if len(line) > 4096 || strings.Contains(line, "NCCL ") {
+		return false
+	}
+	line = strings.ToLower(line)
+	if m := mpiPrefix.FindStringIndex(line); m != nil {
+		msg := line[m[1]:]
+		return mpiRankExit.MatchString(msg) || mpiImproperExit.MatchString(msg) ||
+			strings.HasPrefix(msg, "detected that one or more processes exited with non-zero status") ||
+			strings.HasPrefix(msg, "detected that at least one process exited with non-zero status") ||
+			strings.HasPrefix(msg, "detected that one or more processes exited with non-zero exit code") ||
+			strings.HasPrefix(msg, "detected that one or more processes exited abnormally") ||
+			strings.HasPrefix(msg, "aborting job")
+	}
+	return mpiAbort.MatchString(line) ||
+		strings.HasPrefix(line, "a non-zero exit code. per user-direction, the job has been aborted.") ||
+		strings.HasPrefix(line, "primary job terminated normally, but ") && strings.Contains(line, "the job has been aborted")
+}
+
 func parseReports(in io.Reader) ([]*report, error) {
 	scan := bufio.NewScanner(in)
 	scan.Buffer(make([]byte, 4096), 1<<20)
@@ -337,9 +375,13 @@ func parseReports(in io.Reader) ([]*report, error) {
 	var reports []*report
 	// aws-ofi-nccl v1.21 emits an unprefixed, multiline banner after a
 	// request error. Accept it only immediately after that exact warning.
+	var aborted bool
 	var pending *report
 	var separators int
 	for line, rank := range mpiLines(scan) {
+		if launcherFailure(line) {
+			aborted = true
+		}
 		if pending != nil {
 			if separators < 2 && (line == "" || len(line) >= 8 && strings.Trim(line, "*") == "") {
 				separators++
@@ -363,20 +405,21 @@ func parseReports(in io.Reader) ([]*report, error) {
 		if info && (strings.HasSuffix(msg, "- init start") || strings.HasSuffix(msg, "- init complete")) {
 			msg = ncclInitPrefix.ReplaceAllString(msg, "comm ")
 		}
-		key := rank
+		key, process := rank, ""
 		if strings.TrimSpace(prefix) != "" {
 			m := ncclPrefix.FindStringSubmatch(prefix)
 			if m == nil {
 				continue
 			}
-			key = m[1] + "[" + m[2] + "]"
+			process = m[1]
+			key = process + "[" + m[2] + "]"
 		}
 		prev := active[key]
 		// An explicit new initialization starts a fresh evidence window.
 		pluginStart := info && strings.HasPrefix(msg, "net/ofi initializing aws-ofi-nccl")
 		commStart := info && strings.HasPrefix(msg, "comm ") && strings.Contains(msg, "- init start")
 		event := pluginEvent(msg)
-		setup := event != "" || info && (socketSetting.MatchString(msg) || socketInterface.MatchString(msg))
+		setup := event != "" || info && (socketSetting.MatchString(msg) || disabledPlugin.MatchString(msg) || socketInterface.MatchString(msg))
 		if prev == nil || (info && prev.newAttempt(pluginStart, commStart, msg)) || prev.Initialization == "complete" && setup {
 			if len(reports) >= 1024 {
 				return nil, errors.New("too many NCCL contexts, limit input to one job")
@@ -392,14 +435,26 @@ func parseReports(in io.Reader) ([]*report, error) {
 		r := active[key]
 		r.pluginStart = r.pluginStart || pluginStart
 		r.commStart = r.commStart || commStart
+		r.netLog = r.netLog || strings.HasPrefix(msg, "net/") || strings.Contains(msg, " via net/")
 		r.observeTransport(msg, !info, event)
 		r.observe(msg, level == "WARN")
+		// Early environment diagnostics can precede CUDA device selection.
+		// Only link a prior process-wide setting to the first Socket attempt.
+		if process != "" && r.Attempt == 1 && r.Network == "socket" && r.NetPlugin != "loaded" {
+			early := active[process+"[-1]"]
+			if early != nil && early.Attempt == 1 && early.PluginDisabled && !early.commStart && early.Network == "unknown" {
+				r.PluginDisabled = true
+			}
+		}
 		if level == "WARN" && ofiRequestError(msg) {
 			pending, separators = r, 0
 		}
 	}
 	if scan.Err() != nil {
 		return nil, errors.New("NCCL input failed or a line exceeded 1 MiB")
+	}
+	if len(reports) == 0 && aborted {
+		return nil, errors.New("mpi_job_aborted: " + abortCheck)
 	}
 	if len(reports) == 0 {
 		return nil, errors.New("no supported NCCL INFO or WARN lines, check the log format")
@@ -409,6 +464,9 @@ func parseReports(in io.Reader) ([]*report, error) {
 	keep := make(map[int]bool)
 	for _, r := range reports {
 		r.conclude()
+		if aborted {
+			r.JobFailure = "mpi_job_aborted"
+		}
 		if r.evidence() {
 			keep[r.Stream] = true
 		}
@@ -483,6 +541,7 @@ func Explain(args []string, in io.Reader, dst, log io.Writer) error {
 	showKey := fs.Bool("show-stream-key", false, "include host:pid[device] in private per-attempt JSON")
 	summary := fs.Bool("summary", false, "summarize network selections across attempts")
 	require := fs.Bool("require-efa", false, "fail if any attempt fails the EFA check")
+	expectStreams := fs.Int("expect-streams", 0, "expected unique log streams in --summary")
 	expected := fs.Int("expect-efa", 0, "minimum NICs for this process")
 	framework := fs.String("framework", "", "trusted framework ELF shared library")
 	if err := fs.Parse(args); err != nil {
@@ -493,7 +552,7 @@ func Explain(args []string, in io.Reader, dst, log io.Writer) error {
 	}
 	var invalid bool
 	fs.Visit(func(f *flag.Flag) {
-		invalid = invalid || f.Name == "expect-efa" && *expected < 1 || f.Name == "framework" && *framework == ""
+		invalid = invalid || f.Name == "expect-streams" && (*expectStreams < 1 || *expectStreams > 1024 || !*summary) || f.Name == "expect-efa" && *expected < 1 || f.Name == "framework" && *framework == ""
 	})
 	if fs.NArg() != 0 || invalid || *showKey && (!*asJSON || *summary) || *summary && *framework != "" {
 		return errors.New(strings.TrimSpace(Usage))
@@ -517,6 +576,9 @@ func Explain(args []string, in io.Reader, dst, log io.Writer) error {
 		if *showKey && r.key != "" && !strings.HasPrefix(r.key, "[") {
 			r.StreamKey = r.key
 		}
+		if r.JobFailure != "" {
+			r.Check += " " + abortCheck
+		}
 		r.Framework = exports
 		if exports != nil && (exports.Init || exports.Load) && (r.Finding == "invalid_topology" || r.Finding == "efa_sendrecv_fallback") {
 			r.Check += " The framework exports hwloc. Verify which implementation the process resolves."
@@ -529,6 +591,9 @@ func Explain(args []string, in io.Reader, dst, log io.Writer) error {
 				nics = strconv.Itoa(*r.NICs)
 			}
 			evidence := r.transportText() + r.topologyEvidence()
+			if r.JobFailure != "" {
+				evidence += "  job_failure=" + r.JobFailure + "\n"
+			}
 			if r.ConnectError || r.CompletionError {
 				evidence += fmt.Sprintf("  connect_error=%t ofi_completion_error=%t error_after_init=%t security_group_warning=%t\n",
 					r.ConnectError, r.CompletionError, r.AfterInit, r.GroupWarning)
@@ -542,12 +607,17 @@ func Explain(args []string, in io.Reader, dst, log io.Writer) error {
 	}
 	if *summary || *require {
 		s := summarizeNCCL(rows)
+		s.ExpectStreams = *expectStreams
+		mismatch := s.ExpectStreams > 0 && s.ExpectStreams != s.Streams
+		if mismatch {
+			s.Checks["stream_count_mismatch"] = []string{"Check launcher log completeness and the expected number of host, PID and device streams."}
+		}
 		if *summary {
 			if err := s.write(dst, *asJSON); err != nil {
 				return err
 			}
 		}
-		if *require && s.Failed > 0 {
+		if *require && (s.Failed > 0 || s.JobFailure != "" || mismatch) {
 			return errRequireEFA
 		}
 	}

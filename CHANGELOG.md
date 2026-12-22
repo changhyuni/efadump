@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.6.0 - Preview
+
+- Limit live OFI probes with `--ofi-ops` or a compatible display filter. Select a cgroup v2 subtree or a Kubernetes Pod UID before container startup.
+- Apply PID predicates to MR summaries and flag failed deregistrations during possible teardown. Use `explain mr` to compare a paired lifetime with port counter samples.
+- Report MPI aborts separately from NCCL selection. Check the expected number of launcher log streams, recognize disabled plugins and explain missing INIT evidence.
+- Check device plugin requests against visible node capacity. Require security group self rules with an explicit exit-status option.
+- Hide empty counter rows with `--nonzero`, sort device names numerically and condense the counter inventory in `doctor`.
+
 ## 0.5.0 - Preview
 
 - Load driver access flags through direct context reads with Clang 19. Use `-vv` to see the full verifier log on failure.

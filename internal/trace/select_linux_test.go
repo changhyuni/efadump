@@ -112,3 +112,70 @@ func TestSystemDebugTree(t *testing.T) {
 		t.Fatal(got, err)
 	}
 }
+
+func TestGroupBoundaries(t *testing.T) {
+	const uid = "0d19400c-19c9-4966-b67d-acf300000000"
+	s := Target{Comm: "worker", PodUID: uid, Expected: 8}
+	if err := s.ValidateSelection(); err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]bool{
+		"/kubepods/burstable/pod" + uid + "/container": true,
+		"/kubepods.slice/kubepods-burstable.slice/kubepods-burstable-pod0d19400c_19c9_4966_b67d_acf300000000.slice/cri-containerd-test.scope": true,
+		"/kubepods/pod" + uid + "a/container": false,
+		"/other/" + uid:                       false, "/pod" + uid + "/../x": false,
+	} {
+		if s.groupMatches(path) != want {
+			t.Fatal(path)
+		}
+	}
+	s.CgroupPrefix = "/jobs/one"
+	if s.ValidateSelection() == nil {
+		t.Fatal("mixed selectors")
+	}
+	s.PodUID = ""
+	if !s.groupMatches("/jobs/one") || !s.groupMatches("/jobs/one/id") || s.groupMatches("/jobs/one-more") {
+		t.Fatal("component boundary")
+	}
+}
+
+func TestSelectedProbeCookies(t *testing.T) {
+	for _, name := range []string{"MR", "SEND", "TSEND", "TRECV", "READ", "WRITE", "RECV"} {
+		target := Target{Layer: "both"}
+		if err := target.SelectOFI(strings.ToLower(name), nil); err != nil {
+			t.Fatal(err)
+		}
+		var ps []probe
+		for symbol, cookie := range providerProbes() {
+			ps = append(ps, probe{name: symbol, cookie: cookie})
+		}
+		selected := target.selectProbes(ps)
+		if len(selected) == 0 {
+			t.Fatal(name)
+		}
+		for _, p := range selected {
+			if opNames[p.cookie&255] != name {
+				t.Fatal(name, p.name)
+			}
+		}
+	}
+}
+
+func TestMRPrunesDataProbes(t *testing.T) {
+	var ps []probe
+	for symbol, cookie := range providerProbes() {
+		if family := probeFamily(symbol); family == "base" || family == "rdm" {
+			ps = append(ps, probe{name: symbol, cookie: cookie})
+		}
+	}
+	target := Target{Layer: "both"}
+	if err := target.SelectOFI("mr", nil); err != nil {
+		t.Fatal(err)
+	}
+	before := len(ps)
+	selected := target.selectProbes(ps)
+	t.Logf("synthetic base and RDM provider functions with --ofi-ops mr: %d -> %d", before, len(selected))
+	if before != 41 || len(selected) != 6 {
+		t.Fatalf("unexpected probe set: %v", selected)
+	}
+}

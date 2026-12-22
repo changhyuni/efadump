@@ -27,13 +27,14 @@ const Usage = `Usage: efadump explain placement --expect-efa N [--json] < placem
 var resourceName = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]*$`)
 
 type placementInput struct {
-	Schema     string             `json:"schema"`
-	Synthetic  bool               `json:"synthetic"`
-	Requests   map[string]*string `json:"requests"`
-	Claims     *int               `json:"claims"`
-	Unresolved *int               `json:"unresolved_devices"`
-	Coverage   string             `json:"dra_root_coverage"`
-	Devices    []struct {
+	NodeAllocatable *int               `json:"node_allocatable_efa,omitempty"`
+	Schema          string             `json:"schema"`
+	Synthetic       bool               `json:"synthetic"`
+	Requests        map[string]*string `json:"requests"`
+	Claims          *int               `json:"claims"`
+	Unresolved      *int               `json:"unresolved_devices"`
+	Coverage        string             `json:"dra_root_coverage"`
+	Devices         []struct {
 		Kind string `json:"kind"`
 		PCI  string `json:"pci"`
 	} `json:"devices"`
@@ -45,19 +46,20 @@ type placementInput struct {
 }
 
 type placementReport struct {
-	Schema     string `json:"schema"`
-	Synthetic  bool   `json:"synthetic"`
-	Expected   int    `json:"expected_efa"`
-	Requested  *int   `json:"requested_efa"`
-	Allocated  *int   `json:"allocated_net"`
-	Recognized int    `json:"recognized_efa"`
-	Published  *int   `json:"published_efa"`
-	Unknown    *int   `json:"unknown_efa4"`
-	Shortfall  *int   `json:"minimum_shortfall,omitempty"`
-	Coverage   string `json:"dra_root_coverage"`
-	Visibility string `json:"process_visibility"`
-	Finding    string `json:"finding"`
-	Check      string `json:"check"`
+	NodeAllocatable *int   `json:"node_allocatable_efa,omitempty"`
+	Schema          string `json:"schema"`
+	Synthetic       bool   `json:"synthetic"`
+	Expected        int    `json:"expected_efa"`
+	Requested       *int   `json:"requested_efa"`
+	Allocated       *int   `json:"allocated_net"`
+	Recognized      int    `json:"recognized_efa"`
+	Published       *int   `json:"published_efa"`
+	Unknown         *int   `json:"unknown_efa4"`
+	Shortfall       *int   `json:"minimum_shortfall,omitempty"`
+	Coverage        string `json:"dra_root_coverage"`
+	Visibility      string `json:"process_visibility"`
+	Finding         string `json:"finding"`
+	Check           string `json:"check"`
 }
 
 var errPlacement = errors.New("expected a consistent efadump/placement/1 snapshot of at most 8 MiB")
@@ -81,6 +83,12 @@ func readPlacement(src io.Reader, expected int) (*placementReport, error) {
 			return nil, errors.New("expected an integer EFA resource request")
 		}
 		r.Requested = &n
+	}
+	if p.NodeAllocatable != nil {
+		if *p.NodeAllocatable < 0 || r.Requested == nil || p.Net != nil {
+			return nil, errPlacement
+		}
+		r.NodeAllocatable = p.NodeAllocatable
 	}
 	seen := map[string]bool{}
 	for _, d := range p.Devices {
@@ -133,8 +141,12 @@ func (r *placementReport) diagnose(unresolved int) {
 		r.Finding, r.Check = "efa_identity_unresolved", "Check device identities and refresh the latest complete ResourceSlice generation."
 	case r.Requested != nil && *r.Requested < r.Expected:
 		r.Finding, r.Check = "efa_request_shortfall", "Review the container's EFA request and limit. The actual allocation is unknown."
+	case r.NodeAllocatable != nil && *r.NodeAllocatable < *r.Requested:
+		r.Finding, r.Check = "efa_node_capacity_shortfall", "The worker advertises fewer EFAs than requested. Check the device plugin and device health. Container visibility is unknown."
+	case r.NodeAllocatable != nil:
+		r.Finding, r.Check = "efa_node_capacity_sufficient", "The request fits the advertised node count. Check the running container with efadump devices and confirm process visibility separately."
 	case r.Requested != nil:
-		r.Finding, r.Check = "request_only", "Check device visibility in the workload. A resource request cannot confirm allocation."
+		r.Finding, r.Check = "request_only", "Node allocatable is unavailable. Check node read access or provide a fresh snapshot. A request cannot confirm allocation."
 	default:
 		r.Finding, r.Check = "insufficient_evidence", "Check the target container and how it requests EFA devices."
 	}
@@ -210,6 +222,9 @@ func Explain(ctx context.Context, args []string, in io.Reader, dst, log io.Write
 		out.WriteString("DEMO (synthetic)\n")
 	}
 	fmt.Fprintf(&out, "expected_efa=%d requested_efa=%s allocated_net=%s recognized_efa=%d", r.Expected, countLabel(r.Requested), countLabel(r.Allocated), r.Recognized)
+	if r.NodeAllocatable != nil {
+		fmt.Fprintf(&out, " node_allocatable_efa=%d", *r.NodeAllocatable)
+	}
 	if r.Shortfall != nil {
 		fmt.Fprintf(&out, " minimum_shortfall=%d", *r.Shortfall)
 	}

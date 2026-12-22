@@ -22,6 +22,17 @@ func TestGroupExample(t *testing.T) {
 			t.Fatal(err)
 		}
 		args := []string{"--interfaces", groupFixture + "interfaces.json"}
+		for _, jsonOut := range []bool{false, true} {
+			gate := append(args, "--require-self-rules")
+			if jsonOut {
+				gate = append(gate, "--json")
+			}
+			var result, log bytes.Buffer
+			err := Explain(context.Background(), gate, bytes.NewReader(data), &result, &log)
+			if (err != nil) != (tc.file == "before") || !strings.Contains(result.String(), tc.want) {
+				t.Fatal(err, result.String())
+			}
+		}
 		human, _ := testutil.Run(t, Explain, data, args...)
 		out, _ := testutil.Run(t, Explain, data, append(args, "--json")...)
 		var report groupReport

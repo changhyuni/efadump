@@ -34,6 +34,29 @@ func startTime(dir string) (string, error) {
 	return fields[19], nil
 }
 
+// A prefix selects a subtree, never a sibling with a similar name.
+// Kubelet uses pod<uuid> with cgroupfs and a .slice with systemd.
+func (t Target) groupMatches(path string) bool {
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
+		return false
+	}
+	switch {
+	case t.Cgroup != "":
+		return path == t.Cgroup
+	case t.CgroupPrefix != "":
+		return path == t.CgroupPrefix || strings.HasPrefix(path, t.CgroupPrefix+"/")
+	case t.PodUID != "":
+		slice := "-pod" + strings.ReplaceAll(t.PodUID, "-", "_") + ".slice"
+		for _, component := range strings.Split(path, "/") {
+			if component == "pod"+t.PodUID || strings.HasPrefix(component, "kubepods-") && strings.HasSuffix(component, slice) {
+				return true
+			}
+		}
+		return false
+	}
+	return true
+}
+
 func (t Target) matches(dir string) bool {
 	if t.Comm == "" {
 		return true
@@ -42,7 +65,7 @@ func (t Target) matches(dir string) bool {
 	if err != nil || strings.TrimSuffix(string(b), "\n") != t.Comm {
 		return false
 	}
-	if t.Cgroup == "" {
+	if t.Cgroup == "" && t.CgroupPrefix == "" && t.PodUID == "" {
 		return true
 	}
 	b, err = os.ReadFile(filepath.Join(dir, "cgroup"))
@@ -50,7 +73,7 @@ func (t Target) matches(dir string) bool {
 		return false
 	}
 	for _, line := range strings.Split(string(b), "\n") {
-		if line == "0::"+t.Cgroup {
+		if path, ok := strings.CutPrefix(line, "0::"); ok && t.groupMatches(path) {
 			return true
 		}
 	}
@@ -82,7 +105,7 @@ func (t Target) resolve(root string) ([]Target, error) {
 			if t.matches(filepath.Join(root, e.Name())) {
 				pids = append(pids, pid)
 				if len(pids) > t.Expected {
-					return nil, errors.New("ambiguous --comm selection, narrow --cgroup or supply explicit PIDs")
+					return nil, errors.New("ambiguous --comm selection, narrow the cgroup or supply explicit PIDs")
 				}
 			}
 		}
@@ -109,6 +132,13 @@ func (t Target) resolve(root string) ([]Target, error) {
 }
 
 func (t Target) selectTargets(ctx context.Context, root string) ([]Target, error) {
+	libraryPending := false
+	waitError := func(err error) error {
+		if libraryPending {
+			return fmt.Errorf("matched --comm but no matching libfabric or EFA provider mapping on at least one target, check for a Socket run or --lib mismatch: %w", err)
+		}
+		return fmt.Errorf("waiting for --comm: %w", err)
+	}
 	if t.Wait {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, t.WaitTimeout)
@@ -116,12 +146,13 @@ func (t Target) selectTargets(ctx context.Context, root string) ([]Target, error
 	}
 	for {
 		if err := ctx.Err(); err != nil {
-			return nil, fmt.Errorf("waiting for --comm: %w", err)
+			return nil, waitError(err)
 		}
 		found, err := t.resolve(root)
 		if err != nil {
 			return nil, err
 		}
+		libraryPending = false
 		if len(found) > 0 {
 			ready := true
 			if t.Wait && (t.Layer == "ofi" || t.Layer == "both") {
@@ -130,6 +161,7 @@ func (t Target) selectTargets(ctx context.Context, root string) ([]Target, error
 						if !errors.Is(err, errUnmapped) {
 							return nil, err
 						}
+						libraryPending = true
 						ready = false
 						break
 					}
@@ -144,7 +176,7 @@ func (t Target) selectTargets(ctx context.Context, root string) ([]Target, error
 		}
 		select {
 		case <-ctx.Done():
-			return nil, fmt.Errorf("waiting for --comm: %w", ctx.Err())
+			return nil, waitError(ctx.Err())
 		case <-time.After(25 * time.Millisecond):
 		}
 	}

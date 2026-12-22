@@ -1,4 +1,4 @@
-.TH EFADUMP 1 "December 21, 2026" "efadump" "User Commands"
+.TH EFADUMP 1 "December 22, 2026" "efadump" "User Commands"
 .SH NAME
 efadump \- trace AWS EFA call metadata or read saved event captures
 .SH SYNOPSIS
@@ -34,7 +34,17 @@ efadump \- trace AWS EFA call metadata or read saved event captures
 .BI \-\-nccl\-plugin " file"
 .RB [ \-\-json ]
 .br
+.B efadump explain mr
+.BI \-r " file"
+.RB [ \-\-pid
+.IR pid ]
+.RB [ \-\-counters
+.IR file ]
+.RB [ \-\-json ]
+.br
 .B efadump explain nccl
+.RB [ \-\-expect\-streams
+.IR n ]
 .RB [ \-\-expect\-efa
 .IR n ]
 .RB [ \-\-require\-efa ]
@@ -58,6 +68,7 @@ efadump \- trace AWS EFA call metadata or read saved event captures
 .RB | \-\-instances
 .I id,id
 .RB [ \-\-show\-ids ] )
+.RB [ \-\-require\-self\-rules ]
 .RB [ \-\-json ]
 .br
 .B efadump devices
@@ -108,10 +119,17 @@ and
 .B \-\-symbols
 for an exact mapped provider library and matching debug file.
 .TP
+.B \-\-ofi\-ops LIST
+Limit OFI attachment to a comma-separated subset of mr, write, read,
+send, recv, tsend and trecv. Source and operation filters can narrow
+the set further. Data probes can reduce throughput and cause event loss.
+.TP
 .B \-\-comm NAME
 Select an exact Linux task name of up to 15 bytes.
 Use \-\-wait with \-\-wait\-timeout TIME (default 30s) for startup.
-Use \-\-cgroup PATH for an exact cgroup v2 path.
+Use \-\-cgroup PATH for an exact cgroup v2 path,
+\-\-cgroup\-prefix PATH for a subtree or \-\-pod\-uid UID
+for a Kubernetes Pod in the unified hierarchy.
 A single match is required unless \-\-expect\-pids N and a cgroup are specified.
 Targets are selected once. Supply a PID or a task name.
 Use \-vv for the full available verifier log.
@@ -173,6 +191,13 @@ Use this option on its own or with
 .B \-\-json
 to print an efadump/nccl-plugin/1 report.
 .TP
+.B explain mr
+Read a capture with \-r FILE and optionally select one host PID with \-\-pid.
+Use \-\-counters FILE for per-port JSON Lines from the same worker.
+Collect tx_bytes and rx_bytes without aggregation or zero suppression.
+Compare complete counter windows with the longest paired driver MR.
+Port activity cannot identify which job transferred data.
+.TP
 .B explain nccl
 Read NCCL INFO and WARN lines from stdin through the first failed collective.
 Recognize Open MPI output tags and remote data or control rail mismatches.
@@ -206,7 +231,9 @@ With
 .B \-\-require\-efa
 return status 1 after printing the report if any observed attempt lacks
 confirmed EFA selection, has a recognized transport failure or fails
-the requested NIC minimum.
+the requested NIC minimum. A recognized MPI abort also fails the check.
+With \-\-summary, use \-\-expect\-streams N to check the stream count
+in a consolidated launcher log. A mismatch fails \-\-require\-efa.
 EFA SENDRECV qualifies. Verify initialization and delivery separately.
 .TP
 .B explain placement
@@ -216,6 +243,8 @@ Read one efadump/placement/1 snapshot of at most 8 MiB from stdin.
 Alternatively, supply the namespace, Pod and container together to run
 the embedded Python 3 helper with kubectl get in the current context.
 This reads the running Pod and any referenced claims and relevant slices.
+For device plugin requests the helper also tries to read the assigned
+Node's EFA allocatable capacity. This cannot confirm container assignment.
 PCIe root coverage and process visibility are separate from allocation.
 Use
 .B \-\-json
@@ -238,6 +267,7 @@ array indices. With live lookups,
 also prints that pair's interface and shared group IDs. Keep them private. With
 .B \-\-json
 print one report. Check covered_pairs against interface_pairs.
+With \-\-require\-self\-rules return status 1 for an uncovered pair.
 The check does not verify message delivery or modify AWS resources.
 .TP
 .B topology
@@ -340,7 +370,9 @@ Dump normalized event metadata as ASCII, hex or both.
 Print JSON Lines or the match count alone.
 .TP
 .B \-\-mr\-summary
-Summarize successful driver registrations on stderr before display filters.
+Summarize driver registrations on stderr after PID selection
+and before other display filters. Count failed deregistrations returning
+EINVAL separately and check for a killed rank or process teardown.
 Report counts and lengths per registration path,
 rounded maximum lifetime and exact nanoseconds.
 Pairing resets per input and pcapng section. An unmatched registration

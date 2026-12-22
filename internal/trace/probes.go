@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -22,16 +23,18 @@ const maxTargets = 16
 
 // Target selects a fixed set of host processes and the requested probe layers.
 type Target struct {
-	BufferKiB           int
-	VerboseVerifier     bool
-	PID                 int
-	Additional          []int
-	Comm, Cgroup        string
-	Wait                bool
-	WaitTimeout         time.Duration
-	Expected            int
-	start               string
-	Lib, Symbols, Layer string
+	BufferKiB            int
+	VerboseVerifier      bool
+	PID                  int
+	Additional           []int
+	Comm, Cgroup         string
+	CgroupPrefix, PodUID string
+	ofiOps               []string
+	Wait                 bool
+	WaitTimeout          time.Duration
+	Expected             int
+	start                string
+	Lib, Symbols, Layer  string
 }
 
 // Flags registers the process and library selectors shared by trace and doctor.
@@ -58,22 +61,40 @@ func (t *Target) Flags(f *flag.FlagSet) {
 	f.StringVar(&t.Symbols, "symbols", "", "matching provider debug file")
 }
 
+var podUID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+
 // ValidateSelection runs before creating the destination capture.
 func (t Target) ValidateSelection() error {
 	if (t.PID != 0) == (t.Comm != "") {
 		return errors.New("live capture requires --pid HOST_PID or --comm NAME")
 	}
-	if t.Comm == "" && (t.Cgroup != "" || t.Wait || t.Expected != 1) {
-		return errors.New("--wait, --cgroup and --expect-pids require --comm")
+	groups := 0
+	for _, path := range []string{t.Cgroup, t.CgroupPrefix} {
+		if path == "" {
+			continue
+		}
+		groups++
+		if path == "/" || !filepath.IsAbs(path) || filepath.Clean(path) != path || strings.ContainsAny(path, "\x00\r\n") {
+			return errors.New("use an absolute non-root cgroup v2 path")
+		}
+	}
+	if t.PodUID != "" {
+		if !podUID.MatchString(t.PodUID) {
+			return errors.New("--pod-uid requires a lowercase Kubernetes pod UUID")
+		}
+		groups++
+	}
+	if groups > 1 {
+		return errors.New("choose one of --cgroup, --cgroup-prefix or --pod-uid")
+	}
+	if t.Comm == "" && (groups != 0 || t.Wait || t.Expected != 1) {
+		return errors.New("group selectors, --wait and --expect-pids require --comm")
 	}
 	if len(t.Comm) > 15 || strings.ContainsAny(t.Comm, "/\x00\r\n") {
 		return errors.New("--comm requires an exact task name of up to 15 bytes")
 	}
-	if t.Cgroup != "" && (t.Cgroup == "/" || !filepath.IsAbs(t.Cgroup) || filepath.Clean(t.Cgroup) != t.Cgroup || strings.ContainsAny(t.Cgroup, "\x00\r\n")) {
-		return errors.New("use an absolute non-root cgroup v2 path")
-	}
-	if t.Expected < 1 || t.Expected > maxTargets || (t.Expected > 1 && t.Cgroup == "") {
-		return errors.New("use --expect-pids 1..16 and select --cgroup for multiple matches")
+	if t.Expected < 1 || t.Expected > maxTargets || (t.Expected > 1 && groups == 0) {
+		return errors.New("use --expect-pids 1..16 and select --cgroup, --cgroup-prefix or --pod-uid for multiple matches")
 	}
 	if t.Wait && t.WaitTimeout <= 0 {
 		return errors.New("--wait-timeout must be positive")
@@ -82,6 +103,54 @@ func (t Target) ValidateSelection() error {
 		return errors.New("combined ring buffers may not exceed 256 MiB")
 	}
 	return nil
+}
+
+// SelectOFI bounds the attach set before resolving symbols. Predicates here
+// know only source and operation. The full expression still runs at delivery.
+func (t *Target) SelectOFI(list string, possible func(Event) bool) error {
+	supported := opNames[opMR:]
+	var requested []string
+	if list != "" {
+		for _, part := range strings.Split(list, ",") {
+			op := strings.ToUpper(strings.TrimSpace(part))
+			if !slices.Contains(supported, op) || slices.Contains(requested, op) {
+				return fmt.Errorf("use distinct --ofi-ops from %s", strings.ToLower(strings.Join(supported, ", ")))
+			}
+			requested = append(requested, op)
+		}
+	}
+	t.ofiOps = nil
+	for _, op := range supported {
+		if len(requested) > 0 && !slices.Contains(requested, op) {
+			continue
+		}
+		if possible == nil || possible(Event{Source: "ofi", Op: op}) {
+			t.ofiOps = append(t.ofiOps, op)
+		}
+	}
+	if len(t.ofiOps) > 0 {
+		return nil
+	}
+	if t.Layer == "both" && possible != nil {
+		for _, op := range opNames[opReg:opMR] {
+			if possible(Event{Source: "driver", Op: op}) {
+				t.Layer = "driver"
+				t.Lib, t.Symbols = "", ""
+				return nil
+			}
+		}
+	}
+	return errors.New("no live OFI operations match the filter and --ofi-ops")
+}
+
+func (t Target) selectProbes(ps []probe) []probe {
+	if t.ofiOps == nil {
+		return ps
+	}
+	return slices.DeleteFunc(ps, func(p probe) bool {
+		op := p.cookie & 255
+		return op < opMR || op > opTRecv || !slices.Contains(t.ofiOps, opNames[op])
+	})
 }
 
 type probe struct {

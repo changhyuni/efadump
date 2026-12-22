@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -165,6 +166,13 @@ func liveOne(ctx context.Context, t Target, duration time.Duration, emit func(Ev
 	if err := t.recheck("/proc"); err != nil {
 		return err
 	}
+	// Driver tracing also works without libfabric. Preserve an observation
+	// at attach time in case the target exits before a quiet window ends.
+	var noLibrary bool
+	if !ofi {
+		_, err := mappedLibrary(t.PID, "")
+		noLibrary = errors.Is(err, errUnmapped)
+	}
 	var ps []probe
 	var file *os.File
 	if ofi {
@@ -185,6 +193,17 @@ func liveOne(ctx context.Context, t Target, duration time.Duration, emit func(Ev
 		ps, err = probeList(t.Lib, t.Symbols)
 		if err != nil {
 			return err
+		}
+		available := len(ps)
+		ps = t.selectProbes(ps)
+		if len(ps) == 0 && available != 0 {
+			return fmt.Errorf("no OFI symbols for selected operations %s, check doctor and --symbols", strings.Join(t.ofiOps, ","))
+		}
+		if len(ps) > 0 && slices.ContainsFunc(ps, func(p probe) bool { return p.cookie&255 != opMR }) {
+			fmt.Fprintf(log, "warning: pid=%d OFI data probes can slow the workload and drop events. Use --ofi-ops mr for registration tracing.\n", t.PID)
+		}
+		if len(ps) > 0 && len(ps) < available {
+			fmt.Fprintf(log, "OFI pid=%d selected=%d available=%d operations=%s\n", t.PID, len(ps), available, strings.Join(t.ofiOps, ","))
 		}
 		if len(ps) == 0 {
 			return errors.New("no supported EFA symbols in mapped image, use matching --symbols debuginfo or hook")
@@ -289,7 +308,17 @@ func liveOne(ctx context.Context, t Target, duration time.Duration, emit func(Ev
 		}
 	}
 	if !seen {
-		fmt.Fprintln(log, "No matching returns in this window. Check MR caching, provider path, timing and symbol coverage.")
+		if noLibrary {
+			if dead, pollErr := exited(fd); pollErr == nil && !dead {
+				_, err := mappedLibrary(t.PID, "")
+				noLibrary = errors.Is(err, errUnmapped)
+			}
+		}
+		if noLibrary {
+			fmt.Fprintf(log, "pid=%d no matching returns. No verified libfabric or EFA provider mapping at attachment. Check for Socket selection or late library loading.\n", t.PID)
+		} else {
+			fmt.Fprintf(log, "pid=%d No matching returns in this window. Check MR caching, provider path, timing and symbol coverage.\n", t.PID)
+		}
 	}
 	return nil
 }

@@ -23,11 +23,12 @@ const usage = "efadump v" + version.Current + " | EFA event metadata, UTC\n" + `
   efadump -i demo|hook [options] [filter]
   efadump -r FILE | -V FILELIST [options] [filter]
   efadump demo | hook | trace | read | convert [options] [filter]
-  efadump explain nccl [--expect-efa N] [--require-efa] [--summary | --framework FILE] [--json] [--show-stream-key] < job.log
+  efadump explain mr -r FILE [--pid PID] [--counters FILE] [--json]
+  efadump explain nccl [--expect-efa N] [--require-efa] [--expect-streams N] [--summary | --framework FILE] [--json] [--show-stream-key] < job.log
   efadump explain placement --expect-efa N [--json] < placement.json
   efadump explain placement --expect-efa N --namespace NS --pod POD --container NAME [--json]
-  efadump explain security-groups --interfaces FILE [--json] < groups.json
-  efadump explain security-groups --instances ID,ID [--show-ids] [--json]  (read-only AWS CLI v2)
+  efadump explain security-groups --interfaces FILE [--require-self-rules] [--json] < groups.json
+  efadump explain security-groups --instances ID,ID [--show-ids] [--require-self-rules] [--json]  (read-only AWS CLI v2)
   efadump devices [--json] [--demo]
   efadump topology [--summary] [--gpu PCI_ID] [--device RDMA_NAME|PCI_ID] [--json] [--demo]
   efadump doctor [--pid HOST_PID] [--lib FILE] [--symbols DEBUG_FILE]
@@ -40,6 +41,9 @@ const usage = "efadump v" + version.Current + " | EFA event metadata, UTC\n" + `
 Select:
   --comm NAME           exact task name, use --wait [--wait-timeout 30s] for startup
   --cgroup PATH         exact v2 path, --expect-pids N waits for N names with --wait
+  --cgroup-prefix PATH  cgroup v2 subtree including its root
+  --pod-uid UID         Kubernetes pod cgroup, independent of the container ID
+  --ofi-ops LIST        attach only these OFI operations, e.g. mr or read,write
   --pid HOST_PID        up to 16 explicit live PIDs, one PID for a hook
   -B KiB                per-PID live ring, power of two from 4 to 262144 (4096 default)
   --duration TIME       live window, 0 until interrupted or PID exits
@@ -98,6 +102,8 @@ func run(ctx context.Context, args []string, in io.Reader, dst, log io.Writer) e
 	case "explain":
 		if len(args) > 1 {
 			switch args[1] {
+			case "mr":
+				return capture.ExplainMR(args[2:], in, dst, log)
 			case "nccl":
 				return nccl.Explain(args[2:], in, dst, log)
 			case "placement":
@@ -107,10 +113,10 @@ func run(ctx context.Context, args []string, in io.Reader, dst, log io.Writer) e
 			}
 		}
 		if len(args) == 2 && (args[1] == "--help" || args[1] == "-h") {
-			_, err := fmt.Fprint(dst, nccl.Usage, placement.Usage, ec2.Usage)
+			_, err := fmt.Fprint(dst, capture.MRUsage, nccl.Usage, placement.Usage, ec2.Usage)
 			return err
 		}
-		return errors.New(strings.TrimSpace(nccl.Usage + placement.Usage + ec2.Usage))
+		return errors.New(strings.TrimSpace(capture.MRUsage + nccl.Usage + placement.Usage + ec2.Usage))
 	case "help", "-h", "--help":
 		_, err := fmt.Fprint(dst, usage)
 		return err

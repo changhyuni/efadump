@@ -69,3 +69,61 @@ func TestMultipleTagsAndRailMismatch(t *testing.T) {
 		t.Fatal(out)
 	}
 }
+
+func TestFailedMPIJobIsNotAHealthySelection(t *testing.T) {
+	base := selection + network + commDone
+	for _, line := range []string{
+		"mpirun noticed that process rank 3 with PID 44 on node private-worker exited on signal 9 (Killed).",
+		"mpirun detected that one or more processes exited with non-zero status, thus causing",
+		"Primary job terminated normally, but 1 process returned\na non-zero exit code. Per user-direction, the job has been aborted.",
+		"[1,7]<stderr>:MPI_ABORT was invoked on rank 7 in communicator MPI_COMM_WORLD",
+	} {
+		for _, args := range [][]string{{"--summary", "--json", "--require-efa"}, {"--require-efa"}, {"--require-efa", "--json"}} {
+			var out bytes.Buffer
+			err := Explain(args, strings.NewReader(base+line), &out, io.Discard)
+			if !errors.Is(err, errRequireEFA) || !strings.Contains(out.String(), "mpi_job_aborted") || strings.Contains(out.String(), "private-worker") {
+				t.Fatal(line, err, out.String())
+			}
+			if args[0] == "--summary" {
+				var s summary
+				if json.Unmarshal(out.Bytes(), &s) != nil || s.EFA != 1 || s.Attempts != 1 || s.Streams != 1 || s.JobFailure == "" {
+					t.Fatal(out.String())
+				}
+			}
+		}
+	}
+	if err := Explain([]string{"--require-efa"}, strings.NewReader(base+"NCCL INFO comm 123 Abort COMPLETE\nmpirun exited on signal test\n"), io.Discard, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestConsolidatedLogs(t *testing.T) {
+	args := []string{"--require-efa", "--summary", "--expect-streams", "2"}
+	var out bytes.Buffer
+	err := Explain(args, strings.NewReader(selection+network), &out, io.Discard)
+	if !errors.Is(err, errRequireEFA) || !strings.Contains(out.String(), "stream_count_mismatch") {
+		t.Fatal(err, out.String())
+	}
+	explain(t, []byte("[1,0]<stdout>:"+selection+"[1,0]<stdout>:"+network+"[1,1]<stdout>:"+selection+"[1,1]<stdout>:"+network), args...)
+	for _, msg := range []string{"NCCL_NET_PLUGIN set by environment to none.", "NET/Plugin: Plugin name set by env to none", "NCCL_NET_PLUGIN=none"} {
+		s, _ := explain(t, []byte("NCCL INFO "+msg+"\n"+netMissing+netSocket), "--summary")
+		if !strings.Contains(s, "NCCL_NET_PLUGIN=none") || strings.Contains(s, "LD_LIBRARY_PATH") || !strings.Contains(s, "socket_selected=1") {
+			t.Fatal(s)
+		}
+	}
+	s, _ := explain(t, []byte(selection), "--summary")
+	if !strings.Contains(s, "without an INIT") || !strings.Contains(s, "NCCL_DEBUG_SUBSYS=INIT,NET") {
+		t.Fatal(s)
+	}
+}
+
+func TestEarlyPluginSetting(t *testing.T) {
+	log := "worker:11:5 [-1] NCCL INFO NCCL_NET_PLUGIN set by environment to none.\n" +
+		"worker:11:6 [0] NCCL INFO Using network Socket\n" +
+		"worker:12:6 [0] NCCL INFO Using network Socket\n" +
+		"other:11:6 [0] NCCL INFO Using network Socket\n"
+	rows, err := parseReports(strings.NewReader(log))
+	if err != nil || len(rows) != 3 || !rows[0].PluginDisabled || rows[1].PluginDisabled || rows[2].PluginDisabled {
+		t.Fatal(err, rows)
+	}
+}

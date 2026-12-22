@@ -28,6 +28,26 @@ efadump topology --summary
 
 On a test worker, [select the workload](../../docs/USAGE.md#select-training-processes) before starting the collective. Use an explicit host PID for one known rank or scope `--comm` to an exact cgroup with an expected process count. Device counters can include unrelated workloads.
 
+## Trace a Pod before the ranks start
+
+Fetch the UID once the Pod exists. The container ID can still be unknown.
+
+```bash
+kubectl get pod -n training worker-0 -o jsonpath='{.metadata.uid}{"\n"}'
+```
+
+On that worker, set `POD_UID` to the returned value. Use a host shell or an authorized diagnostic container with the host PID and cgroup views. For port counters also check host network visibility. This example expects eight local ranks.
+
+```bash
+efadump -i both --ofi-ops mr --comm all_reduce_perf \
+  --pod-uid "$POD_UID" --expect-pids 8 --wait --wait-timeout 90s \
+  --duration 0 --mr-summary -w job.pcapng
+```
+
+Start the launcher after starting the trace. Discovery uses cgroup v2 and selects the processes once. A startup barrier can help capture the earliest calls. Check each PID, the selected OFI function count and loss counters on stderr. Use a fresh output path for each run.
+
+Compare an untraced baseline, `-i driver` and `-i both --ofi-ops mr` with identical hosts, placement, message sizes and warmup. Repeat each run. Compare bandwidth at each size, validation errors, per-rank drops and capture bytes. Avoid full data tracing in a throughput baseline. To inspect one rank after the run, use `efadump -r job.pcapng --mr-summary 'pid = 12345 and mr'` with its host PID. For activity during registration, [record separate per-port samples](../../docs/USAGE.md#compare-registrations-with-port-activity).
+
 ## Trace a stripped provider
 
 Prefer a matching debug file for the exact mapped image. If it is unavailable, use a short, isolated test with the trace hook. The image needs libfabric with hook support and an approved efadump binary. Run the following **inside a disposable workload container** with Bash. The example assumes that the MR test program has been built and installed there.
@@ -55,6 +75,14 @@ bash examples/efa-socket/check-pods.sh training trainer worker-0 worker-1
 ```
 
 The script reads each current container log separately with `kubectl logs`. It prints the Pod name and a summary, then proceeds to the next Pod even if an earlier check failed. It exits with status 1 if any log retrieval or EFA check fails. It creates no resources and writes no raw log files. Keep the Pod names and any kubectl errors private.
+
+When `mpirun` forwards all rank logs to the launcher, check just that Pod. Include stderr so that a rank exit or MPI abort is visible. Set the expected stream count to match the launch plan.
+
+```bash
+bash examples/efa-socket/check-pods.sh --mpirun 16 training trainer worker-0
+```
+
+This mode requires one launcher Pod and fails on a stream count mismatch. Preserve rank prefixes. A matching count alone cannot verify rank identity.
 
 For the affected Pod, review individual attempts. Add `--previous` to `kubectl logs` to inspect a previous container after a restart. Avoid log tail limits that remove plugin startup messages.
 
@@ -88,11 +116,11 @@ python3 -B examples/kubernetes/placement.py \
   --namespace training --pod worker-0 --container trainer
 ```
 
-The CLI embeds this helper. It reads the selected running Pod twice to detect replacement or a container restart. With explicit DRA claims it also needs permission to get those namespaced ResourceClaims and list ResourceSlices. Slice queries are filtered by node and driver. Keep helper output private because it can include PCI identifiers. Pipe it to `./bin/efadump explain placement --expect-efa 10` for an aggregate report.
+The CLI embeds this helper. It reads the selected running Pod twice to detect replacement or a container restart. For a device plugin request the helper tries to get the assigned Node and read EFA allocatable capacity. If that read is unavailable, the request is still reported. With explicit DRA claims it also needs permission to get those namespaced ResourceClaims and list ResourceSlices. Slice queries are filtered by node and driver. Keep helper output private because it can include PCI identifiers. Pipe it to `./bin/efadump explain placement --expect-efa 10` for an aggregate report.
 
 | Allocation | What the report can show |
 | --- | --- |
-| Device plugin | The container's `vpc.amazonaws.com/efa` and `nvidia.com/gpu` requests. Counts alone leave `dra_root_coverage` unknown. |
+| Device plugin | Container requests and optional `node_allocatable_efa`. Advertised capacity cannot establish container assignment, free capacity or PCIe locality. |
 | Direct or template-backed DRA claim | Devices reserved for this Pod and referenced by this container. The helper matches driver, pool and device against the latest complete pool generation. |
 | Partial DRA evidence | Unsupported devices, ambiguous matches and incomplete pools contribute to `unresolved_devices`. An absent root leaves a pair's comparison unknown. |
 

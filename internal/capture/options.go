@@ -14,6 +14,7 @@ import (
 
 type options struct {
 	mode, source, read, list, write, provider, expressionFile string
+	ofiOps                                                    string
 	size, precision                                           string
 	target                                                    trace.Target
 	duration                                                  time.Duration
@@ -25,6 +26,9 @@ func (c *options) flags(f *flag.FlagSet, o *output) {
 	c.target.Flags(f)
 	f.StringVar(&c.target.Comm, "comm", "", "exact Linux task name")
 	f.StringVar(&c.target.Cgroup, "cgroup", "", "exact unified cgroup path for --comm")
+	f.StringVar(&c.target.CgroupPrefix, "cgroup-prefix", "", "unified cgroup subtree for --comm")
+	f.StringVar(&c.target.PodUID, "pod-uid", "", "Kubernetes pod UID for --comm")
+	f.StringVar(&c.ofiOps, "ofi-ops", "", "comma-separated OFI operations to attach")
 	f.IntVar(&c.target.Expected, "expect-pids", 1, "expected task count for --comm")
 	f.BoolVar(&c.target.Wait, "wait", false, "wait for the requested task set")
 	f.DurationVar(&c.target.WaitTimeout, "wait-timeout", 30*time.Second, "maximum task discovery time")
@@ -165,6 +169,12 @@ func (c *options) prepare(f *flag.FlagSet, in io.Reader, o *output) error {
 	if c.target.PID < 0 || c.target.PID > 1<<31-1 {
 		return errors.New("invalid PID")
 	}
+	if set["ofi-ops"] && (c.ofiOps == "" || c.mode != "trace" || c.target.Layer == "driver") {
+		return errors.New("--ofi-ops requires a nonempty list with -i ofi or -i both")
+	}
+	if set["cgroup-prefix"] && c.target.CgroupPrefix == "" || set["pod-uid"] && c.target.PodUID == "" {
+		return errors.New("empty --cgroup-prefix or --pod-uid")
+	}
 	if set["comm"] && c.target.Comm == "" || set["cgroup"] && c.target.Cgroup == "" || set["wait-timeout"] && !c.target.Wait || set["expect-pids"] && !set["comm"] {
 		return errors.New("check --comm, --cgroup, --expect-pids and --wait selectors")
 	}
@@ -183,7 +193,7 @@ func (c *options) prepare(f *flag.FlagSet, in io.Reader, o *output) error {
 			return errors.New("unknown --layer")
 		}
 	} else {
-		if set["comm"] || set["cgroup"] || set["wait"] || len(c.target.Additional) > 0 || set["B"] || set["layer"] || set["duration"] || set["lib"] || set["symbols"] {
+		if set["comm"] || set["cgroup"] || set["cgroup-prefix"] || set["pod-uid"] || set["wait"] || len(c.target.Additional) > 0 || set["B"] || set["layer"] || set["duration"] || set["lib"] || set["symbols"] {
 			return errors.New("live capture options require a live source")
 		}
 		if set["pid"] && c.mode != "hook" {
@@ -255,7 +265,23 @@ func (c *options) prepare(f *flag.FlagSet, in io.Reader, o *output) error {
 	if err == nil && o.filter == nil && (len(args) > 0 || c.expressionFile != "") {
 		return errors.New("empty event filter")
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	if c.summary && o.filter != nil {
+		o.regions.process, err = projectFilter(expr, processOnly)
+		if err != nil {
+			return err
+		}
+	}
+	if c.mode == "trace" && c.target.Layer != "driver" {
+		f, err := projectFilter(expr, probeOnly)
+		if err != nil {
+			return err
+		}
+		return c.target.SelectOFI(c.ofiOps, f)
+	}
+	return nil
 }
 
 func (c *options) display(o *output) error {

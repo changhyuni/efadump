@@ -159,6 +159,21 @@ def identify(driver, attrs):
     return {"kind": kind, "pci": pci, "pcie_root": root}
 
 
+def node_efa_capacity(node):
+    """Read only advertised capacity. RBAC may exclude Node objects."""
+    try:
+        data = get("node", node)
+        if data.get("metadata", {}).get("name") != node:
+            return None
+        alloc = data["status"]["allocatable"]
+        value = str(alloc.get("vpc.amazonaws.com/efa", "0"))
+        if re.fullmatch(r"[0-9]{1,9}", value):
+            return int(value)
+    except (OSError, subprocess.SubprocessError, ValueError, AttributeError, KeyError, TypeError):
+        pass
+    return None
+
+
 def placement(ns, pod, container):
     before = target(ns, pod, container)
     uid, _, node, claims, requested = before
@@ -176,6 +191,9 @@ def placement(ns, pod, container):
         info = identify(driver, attrs)
         if info:
             resolved.append(info)
+    capacity = None
+    if requested.get("vpc.amazonaws.com/efa") is not None and NET not in by_driver:
+        capacity = node_efa_capacity(node)
     require(before == target(ns, pod, container), "Pod or container changed. Repeat the inspection.")
     pairs = []
     for i, gpu in enumerate(resolved):
@@ -197,6 +215,8 @@ def placement(ns, pod, container):
         "devices": resolved, "unresolved_devices": len(devices) - len(resolved),
         "pairs": pairs, "dra_root_coverage": coverage, "process_visibility": "unknown",
     }
+    if capacity is not None:
+        report["node_allocatable_efa"] = capacity
     if NET in by_driver:
         report["dra_net"] = network_counts(by_driver[NET], devices)
     return report
