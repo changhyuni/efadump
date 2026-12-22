@@ -27,7 +27,7 @@ Defer publication for a known disclosure of sensitive capture data, a broken rep
 make clean
 make example
 make check
-RELEASE_TAG=v0.5.0 make dist
+RELEASE_TAG=v0.6.0 make dist
 (cd dist && sha256sum -c SHA256SUMS)
 ```
 
@@ -37,7 +37,7 @@ Review the demo with `./bin/efadump -r examples/efadump-demo.pcapng`. Include it
 
 Choose one method for each version.
 
-**GitHub Actions.** Open [Draft release](https://github.com/changhyuni/efadump/actions/workflows/release.yml), select **Run workflow**, choose `main` and enter a tag such as `v0.5.0`. If the tag exists, it must point to the selected commit.
+**GitHub Actions.** Open [Draft release](https://github.com/changhyuni/efadump/actions/workflows/release.yml), select **Run workflow**, choose `main` and enter a tag such as `v0.6.0`. If the tag exists, it must point to the selected commit.
 
 **Annotated tag.** Fetch the latest history and check the commit against the reviewed PR.
 
@@ -49,8 +49,8 @@ git show -s --format='%H %s' origin/main
 Once the commit and version match, create and push the tag.
 
 ```bash
-git tag -a v0.5.0 origin/main -m 'efadump v0.5.0'
-git push origin refs/tags/v0.5.0
+git tag -a v0.6.0 origin/main -m 'efadump v0.6.0'
+git push origin refs/tags/v0.6.0
 ```
 
 The workflow requires a numeric `vX.Y.Z` tag matching the source version and a commit reachable from `origin/main`. It reruns CI and builds Linux x86-64, macOS arm64 and macOS amd64 archives. The draft is marked as a pre-release. Only the draft job has write access. It verifies the checksum and creates the draft without executing repository code. A push to `main` runs CI only.
@@ -61,8 +61,8 @@ Check the target commit, release notes and hardware limitations in **Releases**.
 
 ```bash
 sha256sum -c SHA256SUMS
-tar -xzf efadump_0.5.0_linux_amd64.tar.gz
-cd efadump_0.5.0_linux_amd64
+tar -xzf efadump_0.6.0_linux_amd64.tar.gz
+cd efadump_0.6.0_linux_amd64
 ./bin/efadump --version
 ./bin/efadump -r examples/efadump-demo.pcapng --count 'write retry'
 ./bin/efadump -r examples/sockets-loopback.pcapng --count cq

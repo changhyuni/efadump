@@ -1,10 +1,16 @@
 # Validation
 
-**Scope.** The Linux x86-64 test suite covers synthetic events, simulated sysfs and local libfabric sockets. A user reported successful two-worker EFA traffic and driver MR capture with a local access-flag fix. The unmodified build had failed kernel verification. This field report does not validate every path in the current build. Repeat live attachment, probe coverage, event loss and overhead checks on the intended EFA worker.
+**Scope.** The Linux x86-64 test suite covers synthetic events, simulated sysfs and local libfabric sockets. For each preview, repeat attachment, probe coverage, event loss and overhead checks on an authorized EFA worker.
 
 ## Test results
 
+### 0.6.0 preview
+
+A synthetic base and RDM symbol inventory selects 6 of 41 functions with `--ofi-ops mr`. This checks the attach list only. Measure throughput and event loss using the [three-run comparison](https://github.com/changhyuni/efadump/tree/main/examples/kubernetes#trace-a-pod-before-the-ranks-start). Regression tests cover PID-scoped MR pairing, counter windows, MPI aborts after EFA selection, consolidated launcher logs, cgroup boundaries and optional device plugin capacity checks. Live EFA, Kubernetes and AWS API validation of these changes remains open.
+
 ### 0.5.0 preview
+
+A field report confirmed Clang 19 verifier acceptance without a local patch, a two-worker collective and an eight-rank driver capture with zero reported drops. Full OFI tracing reduced throughput and lost events. Separate tests with Socket forced and a killed rank exposed gaps in log diagnosis. The captures and logs remain private.
 
 The Clang 19.1.7 regression test rejected the earlier driver object because it selected a register offset before the context load. Clang 18 and 19 both passed the direct-load and relocation tests after the fix. The test host used an x86-64 BTF fixture. CI loads the driver programs without attaching them to a workload. To repeat on a dedicated Linux x86-64 test worker with BTF and the required privileges, build the test as an ordinary user and run only the verifier test with elevated privileges.
 
