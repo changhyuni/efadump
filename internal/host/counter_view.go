@@ -128,6 +128,9 @@ func (v counterView) present(rows []counterRow) ([]counterRow, error) {
 		if err != nil {
 			return err
 		}
+		if v.nonzero && len(r.Delta) == 0 && len(r.Reset) == 0 && len(r.Missing) == 0 {
+			return nil
+		}
 		out = append(out, r)
 		return nil
 	}

@@ -94,3 +94,30 @@ func TestNearestGPU(t *testing.T) {
 		t.Fatal("summary schema")
 	}
 }
+
+func TestQuietDeviceAndNumericOrder(t *testing.T) {
+	s := counterView{nonzero: true}
+	rows := []counterRow{
+		{Device: "zero", Scope: "device", WindowNS: 1, Delta: map[string]uint64{"reg_mr_err": 0}},
+		{Device: "reset", Scope: "device", WindowNS: 1, Reset: []string{"reg_mr_err"}},
+		{Device: "busy", Scope: "device", WindowNS: 1, Delta: map[string]uint64{"reg_mr_err": 1}},
+	}
+	got, err := s.present(rows)
+	if err != nil || len(got) != 2 || got[0].Device != "reset" || got[1].Device != "busy" {
+		t.Fatal(got, err)
+	}
+	root := t.TempDir()
+	for _, dev := range []string{"rdmap110s0", "rdmap85s11", "rdmap85s2"} {
+		testPort(t, root, dev, "efa")
+	}
+	names, err := efaDevices(root)
+	if err != nil || strings.Join(names, ",") != "rdmap85s2,rdmap85s11,rdmap110s0" {
+		t.Fatal(names, err)
+	}
+	var inv Inventory
+	var b bytes.Buffer
+	inv.Inspect(root, &b)
+	if strings.Count(b.String(), "\n") != 1 || !strings.Contains(b.String(), "port_counter_dirs=3") {
+		t.Fatal(b.String())
+	}
+}

@@ -67,7 +67,42 @@ func efaDevices(root string) ([]string, error) {
 	if len(names) == 0 {
 		return nil, fmt.Errorf("%w. %s", errNoEFA, counterHint())
 	}
+	slices.SortFunc(names, naturalName)
 	return names, nil
+}
+
+// Compare decimal runs by magnitude without overflowing an integer.
+func naturalName(a, b string) int {
+	origA, origB := a, b
+	digits := func(s string) int {
+		i := 0
+		for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+			i++
+		}
+		return i
+	}
+	for len(a) > 0 && len(b) > 0 {
+		i, j := digits(a), digits(b)
+		if i > 0 && j > 0 {
+			x, y := strings.TrimLeft(a[:i], "0"), strings.TrimLeft(b[:j], "0")
+			if len(x) != len(y) {
+				return len(x) - len(y)
+			}
+			if x != y {
+				return strings.Compare(x, y)
+			}
+			a, b = a[i:], b[j:]
+		} else {
+			if a[0] != b[0] {
+				return int(a[0]) - int(b[0])
+			}
+			a, b = a[1:], b[1:]
+		}
+	}
+	if len(a) != len(b) {
+		return len(a) - len(b)
+	}
+	return strings.Compare(origA, origB)
 }
 
 type efaPort struct {
@@ -250,7 +285,7 @@ type Inventory struct {
 	PortCounterDirs   int  `json:"port_counter_dirs"`
 }
 
-// Inspect records visible EFA counts and writes human-readable paths to text.
+// Inspect reports counter coverage once for the whole host.
 func (r *Inventory) Inspect(root string, text io.Writer) {
 	names, err := efaDevices(root)
 	if err != nil && !errors.Is(err, errNoEFA) {
@@ -259,11 +294,10 @@ func (r *Inventory) Inspect(root string, text io.Writer) {
 	}
 	count := len(names)
 	r.EFADevices = &count
-	fmt.Fprintf(text, "EFA devices=%d\n", count)
+	r.DeviceCounterDirs, r.PortCounterDirs = 0, 0
 	countDir := func(dir string) int {
 		path := filepath.Join(dir, "hw_counters")
 		if info, err := os.Stat(path); err == nil && info.IsDir() {
-			fmt.Fprintln(text, "counter directory", path)
 			return 1
 		}
 		return 0
@@ -275,4 +309,5 @@ func (r *Inventory) Inspect(root string, text io.Writer) {
 			r.PortCounterDirs += countDir(filepath.Join(dir, "ports", strconv.Itoa(n)))
 		}
 	}
+	fmt.Fprintf(text, "EFA devices=%d device_counter_dirs=%d port_counter_dirs=%d\n", count, r.DeviceCounterDirs, r.PortCounterDirs)
 }
