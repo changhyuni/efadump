@@ -22,7 +22,7 @@
 
 efadump traces memory registrations and libfabric calls for selected processes on AWS Elastic Fabric Adapter (EFA). It uses eBPF to collect host events. Apply tcpdump-style filters in the terminal or save events to a pcapng file.
 
-**v0.5.0 preview.** Trace on Linux x86-64. Replay captures and analyze logs on Linux or macOS. Review [validation coverage](docs/VALIDATION.md) before tracing a training job.
+**v0.6.0 preview.** Trace on Linux x86-64. Replay captures and analyze logs on Linux or macOS. Review [validation coverage](docs/VALIDATION.md) before tracing a training job.
 
 ## Quick start
 
@@ -90,7 +90,7 @@ sudo ./bin/efadump -i driver --pid "$PID" --duration 5s --mr-summary
 
 For a training job, [wait for a process or select multiple ranks](docs/USAGE.md#select-training-processes). Use `topology --summary` for a row per GPU and [sum the selected port counters](docs/USAGE.md#inspect-port-counters) during a repeat run.
 
-Use `-i both` to include libfabric calls when [provider symbols](docs/USAGE.md#check-provider-symbols) are available. Captures contain host event metadata. They exclude raw SRD packets, application payloads, virtual addresses and RDMA keys.
+Use [`-i both --ofi-ops mr`](docs/USAGE.md#limit-ofi-overhead) for provider registrations without send and receive probes. Full `-i both` can reduce throughput significantly. Both modes require [provider symbols](docs/USAGE.md#check-provider-symbols) to trace libfabric. Captures contain host event metadata. They exclude raw SRD packets, application payloads, virtual addresses and RDMA keys.
 
 [Capture sources](docs/USAGE.md#choose-a-source) · [Filters](docs/USAGE.md#filters) · [File rotation](docs/USAGE.md#rotate-files) · [Wireshark and extcap](docs/USAGE.md#wireshark)
 
@@ -102,7 +102,7 @@ Start with a synthetic NCCL log. One initialization attempt selected EFA. Anothe
 ./bin/efadump explain nccl --summary < examples/efa-socket/mixed.txt
 ```
 
-Omit `--summary` for per-attempt findings. Add `--require-efa` to exit with status 1 if any observed attempt fails the EFA check.
+Omit `--summary` for per-attempt findings. Add `--require-efa` to exit with status 1 if any observed attempt fails the EFA check or the log shows a recognized MPI abort.
 
 | What happened? | Where to start |
 | --- | --- |
