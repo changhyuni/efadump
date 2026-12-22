@@ -62,6 +62,11 @@ class PlacementTests(unittest.TestCase):
         def respond(*args):
             if args == ("pod", "worker", "-n", "training"):
                 return next(pods)
+            if args == ("node", "private-node"):
+                if getattr(self, "deny_node", False):
+                    raise subprocess.CalledProcessError(1, ["kubectl"])
+                return {"metadata": {"name": "private-node"},
+                        "status": {"allocatable": {"vpc.amazonaws.com/efa": "8"}}}
             if args == ("resourceclaim", "private-claim", "-n", "training"):
                 return self.claim
             for driver, items in self.slices.items():
@@ -105,7 +110,10 @@ class PlacementTests(unittest.TestCase):
         self.resources.clear()
         self.resources["requests"] = {"vpc.amazonaws.com/efa": "4", "nvidia.com/gpu": "1", "cpu": "8"}
         report = self.inspect()
-        self.assertEqual(self.calls, 2)
+        self.assertEqual(self.calls, 3)
+        self.assertEqual(report["node_allocatable_efa"], 8)
+        self.deny_node = True
+        self.assertNotIn("node_allocatable_efa", self.inspect())
         self.assertEqual(report["requests"], {"vpc.amazonaws.com/efa": "4", "nvidia.com/gpu": "1"})
         self.assertEqual(report["dra_root_coverage"], "unknown")
         self.assertFalse(report["devices"])
