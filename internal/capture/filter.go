@@ -18,11 +18,30 @@ import (
 
 // Compile a bounded, metadata-only expression once, before opening any capture.
 type predicate func(trace.Event) bool
-type parser struct{ words []string }
+type projection uint8
+
+const (
+	fullEvent projection = iota
+	processOnly
+	probeOnly
+)
+
+type parser struct {
+	words   []string
+	project projection
+	negated bool
+}
 
 var lexeme = regexp.MustCompile(">=|<=|==|!=|&&|\\|\\||[()=<>!]|[^()=<>!&|\\s]+|[&|]")
 
 func compileFilter(s string) (predicate, error) {
+	return projectFilter(s, fullEvent)
+}
+
+// Use the same grammar for event filtering, PID-scoped MR accounting and
+// probe selection. A partial filter may keep extra records but may never
+// exclude a possible match just because some event fields are unknown.
+func projectFilter(s string, project projection) (predicate, error) {
 	if len(s) > 65536 {
 		return nil, errors.New("filter exceeds 64 KiB")
 	}
@@ -33,7 +52,7 @@ func compileFilter(s string) (predicate, error) {
 	if len(words) > 256 {
 		return nil, errors.New("filter exceeds 256 tokens")
 	}
-	p := parser{words}
+	p := parser{words: words, project: project}
 	f, err := p.or()
 	if err == nil && p.peek() != "" {
 		err = fmt.Errorf("unexpected filter token %q", p.peek())
@@ -93,7 +112,9 @@ func (p *parser) unary() (predicate, error) {
 	case "":
 		return nil, errors.New("missing filter operand")
 	case "!", "not":
+		p.negated = !p.negated
 		f, err := p.unary()
+		p.negated = !p.negated
 		if err != nil {
 			return nil, err
 		}
@@ -107,6 +128,26 @@ func (p *parser) unary() (predicate, error) {
 			return nil, errors.New("unclosed filter group")
 		}
 		return f, nil
+	}
+
+	// Under an odd number of negations an unknown atom must be false
+	// to keep its negation possible. This also handles nested AND/OR.
+	knownProbe := key == "source" || key == "op" || key == "driver" || key == "ofi" || key == "hook" ||
+		trace.KnownOp(strings.ToUpper(key))
+	if key == "mr" && (isComparison(p.peek()) || tagPattern.MatchString(p.peek())) ||
+		key == "cq_err" && (isComparison(p.peek()) || startsNumber(p.peek())) {
+		knownProbe = false // Tag and error-code comparisons need event metadata.
+	}
+	f, err := p.atom(key)
+	if err == nil && (p.project == processOnly && key != "pid" || p.project == probeOnly && !knownProbe) {
+		pass := !p.negated
+		return func(trace.Event) bool { return pass }, nil
+	}
+	return f, err
+}
+
+func (p *parser) atom(key string) (predicate, error) {
+	switch key {
 	case "dmabuf":
 		return func(e trace.Event) bool { return e.DMABuf }, nil
 	case "incomplete":
