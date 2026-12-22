@@ -88,6 +88,9 @@ func describeEC2(ctx context.Context, operation string, filter ...string) (io.Re
 	cmd.Stdout = &out
 	cmd.WaitDelay = 2 * time.Second
 	if err := cmd.Run(); err != nil {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return nil, fmt.Errorf("EC2 lookup timed out. Check endpoint access or use CloudShell or offline snapshots: %w", ctx.Err())
+		}
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}

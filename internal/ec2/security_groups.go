@@ -13,8 +13,8 @@ import (
 	"strings"
 )
 
-const Usage = "Usage: efadump explain security-groups --interfaces FILE [--json] < groups.json\n" +
-	"       efadump explain security-groups --instances ID,ID [--show-ids] [--json]  (read-only AWS CLI v2)\n"
+const Usage = "Usage: efadump explain security-groups --interfaces FILE [--require-self-rules] [--json] < groups.json\n" +
+	"       efadump explain security-groups --instances ID,ID [--show-ids] [--require-self-rules] [--json]  (read-only AWS CLI v2)\n"
 
 // Read only the fields needed from the two EC2 Describe responses. Never
 // include IDs, addresses, descriptions, file paths or input text in errors.
@@ -271,6 +271,7 @@ func Explain(ctx context.Context, args []string, in io.Reader, dst, log io.Write
 	fs := flag.NewFlagSet("explain security-groups", flag.ContinueOnError)
 	fs.SetOutput(log)
 	fs.Usage = func() { fmt.Fprint(log, Usage) }
+	require := fs.Bool("require-self-rules", false, "fail after reporting any uncovered pair")
 	showIDs := fs.Bool("show-ids", false, "show resource IDs for the first gap with --instances")
 	instances := fs.String("instances", "", "two EC2 instance IDs separated by a comma")
 	path := fs.String("interfaces", "", "describe-network-interfaces JSON for two workers")
@@ -299,7 +300,17 @@ func Explain(ctx context.Context, args []string, in io.Reader, dst, log io.Write
 	if err != nil {
 		return err
 	}
-	if *asJSON {
+	if err := r.write(dst, *asJSON); err != nil {
+		return err
+	}
+	if *require && r.Covered != r.Pairs {
+		return errors.New("one or more EFA interface pairs lack the required self rules")
+	}
+	return nil
+}
+
+func (r *groupReport) write(dst io.Writer, asJSON bool) error {
+	if asJSON {
 		return json.NewEncoder(dst).Encode(r)
 	}
 	var text strings.Builder
@@ -318,6 +329,6 @@ func Explain(ctx context.Context, args []string, in io.Reader, dst, log io.Write
 		}
 	}
 	fmt.Fprintf(&text, "  %s  %s\n", r.Finding, r.Check)
-	_, err = io.WriteString(dst, text.String())
+	_, err := io.WriteString(dst, text.String())
 	return err
 }
