@@ -15,7 +15,8 @@ import (
 var (
 	socketInterface = regexp.MustCompile(`^net/socket\s*:\s*using\s+\[`)
 	socketChannel   = regexp.MustCompile(`^channel [0-9]+(?:/[0-9]+)?\s*: .+ via net/socket/[0-9]+(?:\s|$)`)
-	socketSetting   = regexp.MustCompile(`^nccl_net set by environment to socket\.?$`)
+	socketSetting   = regexp.MustCompile(`^nccl_net(?: set by environment to |\s*=\s*)socket\.?$`)
+	disabledPlugin  = regexp.MustCompile(`^(?:net/plugin\s*:\s*)?(?:nccl_net_plugin(?: set by environment to |\s*=\s*)|plugin name set by env(?:ironment)? to )["']?none["']?\.?$`)
 )
 
 // Network selection, interface enumeration and a channel route are different
@@ -25,6 +26,7 @@ type transportEvidence struct {
 	OFIFailure      string `json:"ofi_failure,omitempty"`
 	SocketInterface bool   `json:"socket_interface,omitempty"`
 	SocketChannel   bool   `json:"socket_channel,omitempty"`
+	PluginDisabled  bool   `json:"plugin_disabled,omitempty"`
 	SocketForced    bool   `json:"socket_forced,omitempty"`
 }
 
@@ -82,6 +84,8 @@ func (r *report) observeTransport(msg string, warn bool, event string) {
 		r.SocketInterface = true
 	case socketChannel.MatchString(msg):
 		r.SocketChannel = true
+	case disabledPlugin.MatchString(msg):
+		r.PluginDisabled = true
 	case socketSetting.MatchString(msg):
 		r.SocketForced = true
 	}
@@ -89,6 +93,8 @@ func (r *report) observeTransport(msg string, warn bool, event string) {
 
 func (r *report) transportCheck() string {
 	switch {
+	case r.PluginDisabled:
+		return "NCCL_NET_PLUGIN=none disables external network plugins. Confirm the launcher setting. For EFA, enable the NET plugin and repeat the run."
 	case r.SocketForced:
 		return "NCCL_NET explicitly requests Socket. Review the launcher setting and repeat the run."
 	case r.OFIFailure == "cq_open":
@@ -116,6 +122,9 @@ func (r *report) transportText() string {
 	if r.OFIFailure != "" {
 		fmt.Fprintf(&b, "  ofi_failure=%s\n", r.OFIFailure)
 	}
+	if r.PluginDisabled {
+		b.WriteString("  plugin_disabled=true\n")
+	}
 	if r.SocketInterface || r.SocketChannel || r.SocketForced {
 		fmt.Fprintf(&b, "  socket_interface=%t socket_channel=%t socket_forced=%t\n", r.SocketInterface, r.SocketChannel, r.SocketForced)
 	}
@@ -123,21 +132,27 @@ func (r *report) transportText() string {
 }
 
 type summary struct {
-	Checks      map[string][]string `json:"checks"`
-	Streams     int                 `json:"streams"`
-	Attempts    int                 `json:"attempts"`
-	EFA         int                 `json:"efa_selected"`
-	Socket      int                 `json:"socket_selected"`
-	Other       int                 `json:"other_selected"`
-	Unconfirmed int                 `json:"unconfirmed"`
-	Failed      int                 `json:"efa_checks_failed"`
-	Findings    map[string]int      `json:"findings"`
-	OFIFailures map[string]int      `json:"ofi_failures,omitempty"`
+	JobFailure    string              `json:"job_failure,omitempty"`
+	ExpectStreams int                 `json:"expected_streams,omitempty"`
+	Checks        map[string][]string `json:"checks"`
+	Streams       int                 `json:"streams"`
+	Attempts      int                 `json:"attempts"`
+	EFA           int                 `json:"efa_selected"`
+	Socket        int                 `json:"socket_selected"`
+	Other         int                 `json:"other_selected"`
+	Unconfirmed   int                 `json:"unconfirmed"`
+	Failed        int                 `json:"efa_checks_failed"`
+	Findings      map[string]int      `json:"findings"`
+	OFIFailures   map[string]int      `json:"ofi_failures,omitempty"`
 }
 
 func summarizeNCCL(rows []*report) summary {
 	s := summary{Checks: make(map[string][]string), Attempts: len(rows), Findings: map[string]int{}, OFIFailures: map[string]int{}}
 	for _, r := range rows {
+		if r.JobFailure != "" {
+			s.JobFailure = r.JobFailure
+			s.Checks["mpi_job_aborted"] = []string{abortCheck}
+		}
 		s.Streams = max(s.Streams, r.Stream)
 		s.Findings[r.Finding]++
 		if r.Check != "" && !slices.Contains(s.Checks[r.Finding], r.Check) {
@@ -175,6 +190,12 @@ func (s summary) write(w io.Writer, asJSON bool) error {
 	var b strings.Builder
 	fmt.Fprintf(&b, "streams=%d attempts=%d efa_selected=%d socket_selected=%d other_selected=%d unconfirmed=%d efa_checks_failed=%d\n",
 		s.Streams, s.Attempts, s.EFA, s.Socket, s.Other, s.Unconfirmed, s.Failed)
+	if s.JobFailure != "" {
+		fmt.Fprintf(&b, "  job_failure=%s\n", s.JobFailure)
+	}
+	if s.ExpectStreams > 0 {
+		fmt.Fprintf(&b, "  expected_streams=%d\n", s.ExpectStreams)
+	}
 	writeCounts := func(label string, counts map[string]int) {
 		for _, name := range slices.Sorted(maps.Keys(counts)) {
 			fmt.Fprintf(&b, "  %s=%s attempts=%d\n", label, name, counts[name])
@@ -189,4 +210,4 @@ func (s summary) write(w io.Writer, asJSON bool) error {
 	return err
 }
 
-var errRequireEFA = errors.New("one or more NCCL attempts failed the EFA check, inspect the per-attempt findings")
+var errRequireEFA = errors.New("NCCL job failed the EFA check, inspect the findings and launcher status")
