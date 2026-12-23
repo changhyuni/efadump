@@ -21,6 +21,12 @@ import (
 
 const maxTargets = 16
 
+// path is opened in the tracer namespace. name is the verified mapping
+// reported by the kernel, even when path is a pinned /proc/self/fd handle.
+type providerImage struct {
+	path, name string
+}
+
 // Target selects a fixed set of host processes and the requested probe layers.
 type Target struct {
 	BufferKiB            int

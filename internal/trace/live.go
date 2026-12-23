@@ -78,8 +78,8 @@ func (ls *links) driver(c *ebpf.Collection, log io.Writer) error {
 	return nil
 }
 
-func (ls *links) provider(c *ebpf.Collection, pid int, path string, ps []probe, log io.Writer) error {
-	ex, err := link.OpenExecutable(path)
+func (ls *links) provider(c *ebpf.Collection, pid int, image providerImage, ps []probe, log io.Writer) error {
+	ex, err := link.OpenExecutable(image.path)
 	if err != nil {
 		return err
 	}
@@ -98,12 +98,16 @@ func (ls *links) provider(c *ebpf.Collection, pid int, path string, ps []probe, 
 		return fmt.Errorf("uprobe.multi: %w", err)
 	}
 	*ls = append(*ls, in)
-	fmt.Fprintf(log, "OFI image=%q probes=%d:", path, len(ps))
+	logProvider(log, pid, image, ps)
+	return nil
+}
+
+func logProvider(log io.Writer, pid int, image providerImage, ps []probe) {
+	fmt.Fprintf(log, "OFI image=%q probes=%d pid=%d:", image.name, len(ps), pid)
 	for _, p := range ps {
 		fmt.Fprintf(log, " %s", p.name)
 	}
 	fmt.Fprintln(log)
-	return nil
 }
 
 func reportIssues(m *ebpf.Map, log io.Writer, pid int) {
@@ -174,23 +178,23 @@ func liveOne(ctx context.Context, t Target, duration time.Duration, emit func(Ev
 		noLibrary = errors.Is(err, errUnmapped)
 	}
 	var ps []probe
-	var file *os.File
+	var image providerImage
 	if ofi {
-		path, err := mappedLibrary(t.PID, t.Lib)
+		mapped, err := mappedLibrary(t.PID, t.Lib)
 		if err != nil {
 			return err
 		}
-		file, err = os.Open(path)
+		file, err := os.Open(mapped.path)
 		if err != nil {
 			return err
 		}
 		defer file.Close()
 		// Pin the selected inode across ELF inspection and both attachments.
-		t.Lib = fmt.Sprintf("/proc/self/fd/%d", file.Fd())
-		if _, err = mappedLibrary(t.PID, t.Lib); err != nil {
+		image, err = mappedLibrary(t.PID, fmt.Sprintf("/proc/self/fd/%d", file.Fd()))
+		if err != nil {
 			return err
 		}
-		ps, err = probeList(t.Lib, t.Symbols)
+		ps, err = probeList(image.path, t.Symbols)
 		if err != nil {
 			return err
 		}
@@ -251,7 +255,7 @@ func liveOne(ctx context.Context, t Target, duration time.Duration, emit func(Ev
 		}
 	}
 	if ofi {
-		if err = ls.provider(c, t.PID, t.Lib, ps, log); err != nil {
+		if err = ls.provider(c, t.PID, image, ps, log); err != nil {
 			return err
 		}
 	}

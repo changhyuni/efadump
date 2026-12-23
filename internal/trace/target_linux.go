@@ -20,21 +20,27 @@ var errUnmapped = errors.New("no matching mapped libfabric.so or libefa-fi.so in
 
 // Attach to the exact device and inode mapped into the selected process.
 // --lib accepts the host's path to the same inode when mount namespaces differ.
-func mappedLibrary(pid int, specified string) (string, error) {
+func mappedLibrary(pid int, specified string) (providerImage, error) {
 	f, err := os.Open(fmt.Sprintf("/proc/%d/maps", pid))
 	if err != nil {
-		return "", err
+		return providerImage{}, err
 	}
 	defer f.Close()
 	sc := bufio.NewScanner(f)
-	found := map[string]string{}
+	found := map[string]providerImage{}
 	for sc.Scan() {
-		fields := strings.Fields(sc.Text())
+		line := sc.Text()
+		fields := strings.Fields(line)
 		if len(fields) < 6 || !strings.Contains(fields[1], "x") {
 			continue
 		}
-		name := strings.Join(fields[5:], " ")
-		if !filepath.IsAbs(name) || !libName(name) || strings.HasSuffix(name, " (deleted)") {
+		// The pathname can contain repeated spaces. The first five fields contain no slash.
+		_, rest, ok := strings.Cut(line, "/")
+		if !ok || !strings.HasPrefix(fields[5], "/") {
+			continue
+		}
+		name := "/" + rest
+		if !libName(name) || strings.HasSuffix(name, " (deleted)") {
 			continue
 		}
 		path := specified
@@ -53,21 +59,21 @@ func mappedLibrary(pid int, specified string) (string, error) {
 		if raw.Ino != mustInode(fields[4]) || major != unix.Major(raw.Dev) || minor != unix.Minor(raw.Dev) {
 			continue
 		}
-		found[fields[3]+":"+fields[4]] = path
+		found[fields[3]+":"+fields[4]] = providerImage{path: path, name: name}
 	}
 	if err := sc.Err(); err != nil {
-		return "", err
+		return providerImage{}, err
 	}
 	if len(found) == 0 {
-		return "", errUnmapped
+		return providerImage{}, errUnmapped
 	}
 	if len(found) > 1 {
-		return "", errors.New("multiple mapped libfabric/provider images, select one with --lib")
+		return providerImage{}, errors.New("multiple mapped libfabric/provider images, select one with --lib")
 	}
 	for _, v := range found {
 		return v, nil
 	}
-	return "", errors.New("no library selected")
+	return providerImage{}, errors.New("no library selected")
 }
 
 func mustInode(s string) uint64 { n, _ := strconv.ParseUint(s, 10, 64); return n }
