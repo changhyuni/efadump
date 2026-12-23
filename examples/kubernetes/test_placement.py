@@ -80,6 +80,28 @@ class PlacementTests(unittest.TestCase):
             self.assertNotIn("private-", json.dumps(report))
             return report
 
+    def test_inactive_targets(self):
+        for phase, state, code in [
+            ("Succeeded", {}, 20), ("Failed", {}, 21), ("Pending", {}, 22),
+            ("Running", {"terminated": {"reason": "Completed"}}, 24),
+            ("Running", {"terminated": {"reason": "private-status"}}, 25),
+            ("Running", {"waiting": {"reason": "private-status"}}, 26),
+        ]:
+            with self.subTest(phase=phase, state=state):
+                self.pod["status"]["phase"] = phase
+                self.pod["status"]["containerStatuses"][0]["state"] = state
+                with self.assertRaises(p.InactiveTarget) as err:
+                    self.inspect()
+                self.assertEqual(err.exception.exit_code, code)
+                self.assertNotIn("private", str(err.exception))
+
+    def test_completion_during_inspection(self):
+        after = copy.deepcopy(self.pod)
+        after["metadata"]["deletionTimestamp"] = "2026-01-01T00:00:00Z"
+        after["status"] = {"phase": "Succeeded"}
+        with self.assertRaisesRegex(p.InactiveTarget, "completed"):
+            self.inspect(after)
+
     def test_generated_claim(self):
         report = self.inspect()
         self.assertEqual(self.calls, 5)
