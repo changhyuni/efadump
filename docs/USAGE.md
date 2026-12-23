@@ -28,7 +28,7 @@ The last step installs `efadump` and its [manual](efadump.1) for the current use
 **From a release archive.** Download the archive and `SHA256SUMS` from the same release. Verify the checksum before extracting the archive.
 
 ```bash
-name=efadump_0.6.0_linux_amd64
+name=efadump_0.6.1_linux_amd64
 grep -F "  $name.tar.gz" SHA256SUMS | sha256sum -c -
 tar -xzf "$name.tar.gz"
 cd "$name"
@@ -145,6 +145,10 @@ sudo ./bin/efadump -i both --ofi-ops mr --comm all_reduce_perf \
 ```
 
 Use one of `--cgroup` (exact path), `--cgroup-prefix` (a directory and its descendants) or `--pod-uid` (a Pod component in cgroupfs or systemd paths) with `--comm`. The latter two work before the container ID is known. A replacement Pod needs a new UID. The tracing process must see the host tasks and their unified cgroup paths. See the [Kubernetes example](https://github.com/changhyuni/efadump/tree/main/examples/kubernetes#trace-a-pod-before-the-ranks-start).
+
+Pass the original Pod UID even for a containerd path such as `kubepods-burstable-pod<uid_with_underscores>.slice:cri-containerd:<container-id>`. If selection fails, check the counts in the diagnostic. A name match outside the Pod suggests a stale UID or a different worker. If the cgroup path is unavailable, check the tracer's cgroup namespace and access to `/proc`. The diagnostic omits other workloads' paths and PIDs.
+
+On attachment, `OFI image=` shows the library path from the target process's mappings. Use the PID on that line to identify the rank. The tracer keeps the verified file open during attachment. Treat the path and PID as private.
 
 `--ofi-ops` takes a comma-separated list of `mr`, `write`, `read`, `send`, `recv`, `tsend` and `trecv`. It limits OFI attachment only. An operation or source filter can narrow the set further. For example, `-i both --pid 12345 'mr'` avoids data probes. The full filter still runs on returned events. Predicates that need runtime data such as bytes or return codes cannot eliminate probes on their own.
 
@@ -416,6 +420,8 @@ kubectl config current-context
   --container trainer --expect-efa 10 --json
 ```
 
+Live inspection requires a running container. When kubectl shows `Completed`, the Pod has usually reached phase `Succeeded`. Inspect the next run or [save a snapshot while the job is running](https://github.com/changhyuni/efadump/tree/main/examples/kubernetes#inspect-individual-pcie-pairs).
+
 Without the three names the command reads one `efadump/placement/1` snapshot up to 8 MiB from stdin. Use the [source helper](https://github.com/changhyuni/efadump/tree/main/examples/kubernetes#inspect-an-existing-gpu-pod) for individual GPU and EFA pairs. The aggregate `efadump/efa-allocation/1` report excludes PCI IDs. A zero exit status indicates successful analysis. Inspect `finding` before accepting the result.
 
 - `allocated_net` counts unique `dra.net` assignments referenced by the selected container. This is an upper bound on EFAs from those claims. `recognized_efa` requires the EFA product name. Missing or incomplete inventory can leave node counts unknown.
@@ -442,7 +448,9 @@ demo=examples/efa-connect
 
 #### Check two EC2 workers
 
-Use AWS CLI v2 with a trusted profile and region. Run as an ordinary user. For EKS, verify the current context and choose two running Pods from the failed job on different nodes. Replace the names below. Skip the Kubernetes lookups if you already know the two EC2 instance IDs.
+For live lookups, the `ghcr.io/changhyuni/efadump:v0.6.1` image includes [AWS CLI v2](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-docker.html). Standalone binaries require `aws` on `PATH`. The v0.6.0 image and the `minimal` build target support offline snapshots. Check the packaged client with `docker run --rm --network=none --entrypoint aws ghcr.io/changhyuni/efadump:v0.6.1 --version`.
+
+Use a trusted AWS profile or workload role and set the region. Run as an ordinary user. For EKS, verify the current context and choose two running Pods from the failed job on different nodes. Replace the names below. Skip the Kubernetes lookups if you already know the two EC2 instance IDs.
 
 ```bash
 kubectl config current-context
@@ -451,6 +459,13 @@ node_b=$(kubectl get pod -n training worker-1 -o jsonpath='{.spec.nodeName}')
 id_a=$(kubectl get node "$node_a" -o jsonpath='{.spec.providerID}')
 id_b=$(kubectl get node "$node_b" -o jsonpath='{.spec.providerID}')
 ./bin/efadump explain security-groups --instances "${id_a##*/},${id_b##*/}" --json
+```
+
+If the diagnostic container has a workload role, a region and EC2 endpoint access, run the lookup there. Replace the example instance IDs and resource names.
+
+```bash
+kubectl exec -n training diagnostics -c efadump -- \
+  efadump explain security-groups --instances i-0123456789abcdef0,i-0fedcba9876543210 --require-self-rules
 ```
 
 Only `--instances` runs the AWS CLI. It calls [DescribeNetworkInterfaces](https://docs.aws.amazon.com/cli/latest/reference/ec2/describe-network-interfaces.html) for the two specified instances and interface types `efa` and `efa-only`, then [DescribeSecurityGroups](https://docs.aws.amazon.com/cli/latest/reference/ec2/describe-security-groups.html) for the attached groups. It requires `ec2:DescribeNetworkInterfaces` and `ec2:DescribeSecurityGroups`. It keeps responses in memory, suppresses raw AWS CLI errors and makes no changes. The lookup has a 60-second timeout.

@@ -161,10 +161,10 @@ func Doctor(t Target, expect string, asJSON bool, out io.Writer) error {
 			fmt.Fprintf(text, "%s listed=%t\n", p.name, r.DriverSymbols[p.name])
 		}
 	}
-	path := t.Lib
+	image := providerImage{path: t.Lib, name: t.Lib}
 	if t.PID != 0 {
 		var err error
-		path, err = mappedLibrary(t.PID, t.Lib)
+		image, err = mappedLibrary(t.PID, t.Lib)
 		if err != nil {
 			fmt.Fprintln(text, "OFI:", err)
 			if t.Lib != "" || t.Symbols != "" {
@@ -173,18 +173,18 @@ func Doctor(t Target, expect string, asJSON bool, out io.Writer) error {
 			r.ProviderState = "unresolved"
 		}
 	}
-	if path != "" {
-		ps, err := probeList(path, t.Symbols)
+	if image.path != "" {
+		ps, err := probeList(image.path, t.Symbols)
 		if err != nil {
 			return err
 		}
 		r.ProviderState = "inspected"
 		r.MatchedProbes = len(ps)
 		r.Families = symbolCoverage(ps)
-		fmt.Fprintf(text, "OFI image=%q matched_probes=%d\n", path, len(ps))
+		fmt.Fprintf(text, "OFI image=%q matched_probes=%d\n", image.name, len(ps))
 		reportMRProbes(text, ps)
 		if len(ps) == 0 {
-			if f, err := elf.Open(path); err == nil {
+			if f, err := elf.Open(image.path); err == nil {
 				if id := buildID(f); len(id) > 0 && len(id) <= 64 {
 					fmt.Fprintf(text, "GNU build ID=%x\n", id)
 				}

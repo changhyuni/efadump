@@ -21,7 +21,10 @@ import (
 )
 
 func TestELFAndMaps(t *testing.T) {
-	d := t.TempDir()
+	d := filepath.Join(t.TempDir(), "test  provider")
+	if err := os.Mkdir(d, 0700); err != nil {
+		t.Fatal(err)
+	}
 	so := filepath.Join(d, "libfabric.so.1")
 	debug := so + ".debug"
 	src := filepath.Join(d, "test.c")
@@ -57,6 +60,16 @@ func TestELFAndMaps(t *testing.T) {
 	defer unix.Munmap(data)
 	if _, err = mappedLibrary(os.Getpid(), so); err != nil {
 		t.Fatal(err)
+	}
+	pinned := fmt.Sprintf("/proc/self/fd/%d", f.Fd())
+	image, err := mappedLibrary(os.Getpid(), pinned)
+	if err != nil || image.path != pinned || image.name != so {
+		t.Fatal(image, err)
+	}
+	var log bytes.Buffer
+	logProvider(&log, os.Getpid(), image, ps)
+	if !strings.Contains(log.String(), fmt.Sprintf("image=%q probes=1 pid=%d:", so, os.Getpid())) || strings.Contains(log.String(), "/proc/self/fd/") {
+		t.Fatal(log.String())
 	}
 	if _, err = mappedLibrary(os.Getpid(), debug); err == nil {
 		t.Fatal("wrong inode accepted")

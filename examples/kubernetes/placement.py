@@ -14,6 +14,14 @@ ROOT = "resource.kubernetes.io/pcieRoot"
 BUS = "resource.kubernetes.io/pciBusID"
 
 
+class InactiveTarget(SystemExit):
+    """Stable exit codes let the Go CLI explain failures without forwarding stderr."""
+
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.exit_code = code
+
+
 def require(ok, message):
     if not ok:
         raise SystemExit(message)
@@ -36,13 +44,28 @@ def get(*args):
 def target(ns, pod, container):
     data = get("pod", name(pod), "-n", name(ns))
     meta, spec, status = data["metadata"], data["spec"], data["status"]
-    require(meta["namespace"] == ns and meta["name"] == pod and meta.get("uid")
-            and not meta.get("deletionTimestamp"), "Expected a current Pod.")
+    require(meta["namespace"] == ns and meta["name"] == pod and meta.get("uid"), "Expected a current Pod.")
     name(container)
     selected = next((c for c in spec["containers"] if c["name"] == container), None)
     current = next((c for c in status.get("containerStatuses", []) if c["name"] == container), {})
-    require(selected and current.get("containerID") and "running" in current.get("state", {}),
-            "Select a running regular container.")
+    # These codes are consumed by livePlacement in internal/placement.
+    phase = status.get("phase")
+    if phase in ("Succeeded", "Completed"):
+        raise InactiveTarget(20, "Pod completed (Succeeded). Inspect a running Pod or use a saved snapshot.")
+    if phase == "Failed":
+        raise InactiveTarget(21, "Pod failed. Inspect a running Pod or use a saved snapshot.")
+    require(not meta.get("deletionTimestamp"), "Expected a current Pod.")
+    if phase == "Pending":
+        raise InactiveTarget(22, "Pod is Pending. Wait for the selected container to start.")
+    if not selected:
+        raise InactiveTarget(23, "The selected regular container is absent from the Pod spec.")
+    state = current.get("state", {})
+    if "terminated" in state:
+        if state["terminated"].get("reason") == "Completed":
+            raise InactiveTarget(24, "The selected container completed. Inspect it while running.")
+        raise InactiveTarget(25, "The selected container terminated. Inspect it while running.")
+    if not current.get("containerID") or "running" not in state:
+        raise InactiveTarget(26, "The selected container is not running. Wait for it to start.")
     resources = selected.get("resources", {})
     direct = {c["name"]: c.get("resourceClaimName") for c in spec.get("resourceClaims", [])}
     generated = {c["name"]: c.get("resourceClaimName") for c in status.get("resourceClaimStatuses", [])}
@@ -233,6 +256,9 @@ def main():
 if __name__ == "__main__":
     try:
         main()
+    except InactiveTarget as exc:
+        print(exc, file=sys.stderr)
+        sys.exit(exc.exit_code)
     except (subprocess.SubprocessError, OSError):
         sys.exit("kubectl get failed. Check the current context, object names and read access.")
     except (TypeError, ValueError, KeyError, AttributeError):

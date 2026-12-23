@@ -95,7 +95,7 @@ func describeEC2(ctx context.Context, operation string, filter ...string) (io.Re
 			return nil, ctx.Err()
 		}
 		if cmd.Process == nil {
-			return nil, errors.New("cannot start AWS CLI v2, check PATH or use offline snapshots")
+			return nil, errors.New("cannot start AWS CLI v2. Use the efadump image with AWS CLI, check PATH or supply offline snapshots with --interfaces")
 		}
 		return nil, fmt.Errorf("aws ec2 %s failed, check the region, profile, read permissions and 8 MiB response limit", operation)
 	}

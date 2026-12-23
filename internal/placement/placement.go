@@ -169,6 +169,27 @@ func livePlacement(ctx context.Context, ns, pod, container string, expected int)
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
+		// Only interpret known helper exit codes. Never include kubectl
+		// stderr or an arbitrary Pod status message in diagnostics.
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			switch exit.ExitCode() {
+			case 20:
+				return nil, errors.New("Pod completed (phase Succeeded). Live inspection requires a running Pod. Retry during the next run or use a saved placement snapshot")
+			case 21:
+				return nil, errors.New("Pod failed (phase Failed). Inspect a running Pod or use a saved placement snapshot")
+			case 22:
+				return nil, errors.New("Pod is Pending. Wait for the selected container to start")
+			case 23:
+				return nil, errors.New("selected regular container is absent from the Pod spec. Check --container")
+			case 24:
+				return nil, errors.New("selected container completed. Inspect it while running or use a saved placement snapshot")
+			case 25:
+				return nil, errors.New("selected container terminated. Inspect it while running or use a saved placement snapshot")
+			case 26:
+				return nil, errors.New("selected container is not running. Wait for it to start")
+			}
+		}
 		return nil, errors.New("placement inspection failed, check kubectl context, read access, running container and reserved claims")
 	}
 	return r, parseErr

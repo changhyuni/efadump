@@ -179,3 +179,71 @@ func TestMRPrunesDataProbes(t *testing.T) {
 		t.Fatalf("unexpected probe set: %v", selected)
 	}
 }
+
+func TestContainerdPodSelection(t *testing.T) {
+	const uid = "0d19400c-19c9-4966-b67d-acf300000000"
+	slice := "kubepods-burstable-pod" + strings.ReplaceAll(uid, "-", "_") + ".slice"
+	prefix := "/kubepods.slice/kubepods-burstable.slice/"
+	path := prefix + slice + ":cri-containerd:" + strings.Repeat("a", 64)
+	target := Target{Comm: "all_reduce_perf", PodUID: uid, Expected: 1, Layer: "driver"}
+	for path, want := range map[string]bool{
+		path:                                             true,
+		path + "/child":                                  true,
+		"/pod" + uid + ":cri-containerd:test-id":         true,
+		prefix + slice + ":cri-containerd:..":            false,
+		prefix + slice + ":cri-containerd:a b":           false,
+		prefix + slice + ":cri-containerd:":              false,
+		prefix + slice + ":cri-containerd:abc:extra":     false,
+		prefix + slice + ":other:abc":                    false,
+		prefix + slice + "foo:cri-containerd:abc":        false,
+		"/pod" + uid + "1:cri-containerd:test":           false,
+		"/other:cri-containerd:pod" + uid:                false,
+		strings.Replace(path, "0d19400c", "1d19400c", 1): false,
+	} {
+		if target.groupMatches(path) != want {
+			t.Errorf("path %q, want %t", path, want)
+		}
+	}
+	root := t.TempDir()
+	dir := filepath.Join(root, "55")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	put := func(name, data string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put("comm", target.Comm+"\n")
+	put("stat", "55 (test) R "+strings.Repeat("0 ", 18)+"300 0")
+	check := func(hint string) {
+		t.Helper()
+		for _, wait := range []bool{false, true} {
+			c := target
+			c.Wait, c.WaitTimeout = wait, 15*time.Millisecond
+			_, err := c.selectTargets(context.Background(), root)
+			if err == nil || !strings.Contains(err.Error(), hint) || strings.Contains(err.Error(), "private") || strings.Contains(err.Error(), uid) || wait && !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("wait=%v hint=%q error=%v", wait, hint, err)
+			}
+		}
+	}
+	check("without a usable cgroup v2 path")
+	put("cgroup", "0::/\n")
+	check("without a usable cgroup v2 path")
+	put("cgroup", "0::/private-other-pod\n")
+	check("matched --comm outside the selected Pod")
+	put("cgroup", "0::"+path+"\n")
+	pids, err := target.selectTargets(context.Background(), root)
+	if err != nil || len(pids) != 1 || pids[0].PID != 55 {
+		t.Fatal(err, pids)
+	}
+	target.Expected = 2
+	check("selected 1 of 2")
+	put("cgroup", "0::/private-other-pod\n")
+	if pids[0].recheck(root) == nil {
+		t.Fatal("changed cgroup matched")
+	}
+	put("comm", "other\n")
+	check("no matching --comm visible")
+}

@@ -48,7 +48,13 @@ func (t Target) groupMatches(path string) bool {
 	case t.PodUID != "":
 		slice := "-pod" + strings.ReplaceAll(t.PodUID, "-", "_") + ".slice"
 		for _, component := range strings.Split(path, "/") {
-			if component == "pod"+t.PodUID || strings.HasPrefix(component, "kubepods-") && strings.HasSuffix(component, slice) {
+			// Some runtimes expose the OCI slice:prefix:name triplet
+			// as a single component. Only strip a complete containerd suffix.
+			base, id, triplet := strings.Cut(component, ":cri-containerd:")
+			if strings.Contains(base, ":") || triplet && (id == "" || id == "." || id == ".." || strings.ContainsAny(id, ": \t\r\n")) {
+				continue
+			}
+			if base == "pod"+t.PodUID || strings.HasPrefix(base, "kubepods-") && strings.HasSuffix(base, slice) {
 				return true
 			}
 		}
@@ -57,33 +63,74 @@ func (t Target) groupMatches(path string) bool {
 	return true
 }
 
-func (t Target) matches(dir string) bool {
+type taskMatch uint8
+
+const (
+	differentName taskMatch = iota
+	groupUnavailable
+	outsideGroup
+	taskSelected
+)
+
+func (t Target) match(dir string) taskMatch {
 	if t.Comm == "" {
-		return true
+		return taskSelected
 	}
 	b, err := os.ReadFile(filepath.Join(dir, "comm"))
 	if err != nil || strings.TrimSuffix(string(b), "\n") != t.Comm {
-		return false
+		return differentName
 	}
 	if t.Cgroup == "" && t.CgroupPrefix == "" && t.PodUID == "" {
-		return true
+		return taskSelected
 	}
 	b, err = os.ReadFile(filepath.Join(dir, "cgroup"))
 	if err != nil {
-		return false
+		return groupUnavailable
 	}
 	for _, line := range strings.Split(string(b), "\n") {
-		if path, ok := strings.CutPrefix(line, "0::"); ok && t.groupMatches(path) {
-			return true
+		path, ok := strings.CutPrefix(line, "0::")
+		if !ok {
+			continue
 		}
+		if path == "/" || !filepath.IsAbs(path) || filepath.Clean(path) != path {
+			return groupUnavailable
+		}
+		if t.groupMatches(path) {
+			return taskSelected
+		}
+		return outsideGroup
 	}
-	return false
+	return groupUnavailable
+}
+
+// Keep aggregate counts only. Other workloads' paths and PIDs stay private.
+type incompleteSelection struct {
+	selected, expected, outside, unavailable int
+	pod                                      bool
+}
+
+func (s *incompleteSelection) Error() string {
+	msg := fmt.Sprintf("selected %d of %d expected tasks", s.selected, s.expected)
+	switch {
+	case s.outside > 0 && s.pod:
+		msg += fmt.Sprintf(", %d matched --comm outside the selected Pod, check --pod-uid and the host cgroup view", s.outside)
+	case s.outside > 0:
+		msg += fmt.Sprintf(", %d matched --comm outside the selected cgroup, check the cgroup path", s.outside)
+	case s.selected > 0:
+		msg += ", check --expect-pids and rank startup"
+	case s.unavailable == 0:
+		msg += ", no matching --comm visible, check the task name and host PID namespace"
+	}
+	if s.unavailable > 0 {
+		msg += fmt.Sprintf(", %d matched --comm without a usable cgroup v2 path, check procfs access and the cgroup namespace", s.unavailable)
+	}
+	return msg
 }
 
 func (t Target) recheck(root string) error {
 	dir := filepath.Join(root, strconv.Itoa(t.PID))
 	start, err := startTime(dir)
-	if err != nil || start != t.start || !t.matches(dir) {
+	if err != nil || start != t.start || t.match(dir) != taskSelected {
 		return errors.New("target exited or changed identity before attachment")
 	}
 	return nil
@@ -97,12 +144,18 @@ func (t Target) resolve(root string) ([]Target, error) {
 		if err != nil {
 			return nil, err
 		}
+		missing := &incompleteSelection{expected: t.Expected, pod: t.PodUID != ""}
 		for _, e := range entries {
 			pid, err := strconv.Atoi(e.Name())
 			if err != nil || pid < 1 || !e.IsDir() {
 				continue
 			}
-			if t.matches(filepath.Join(root, e.Name())) {
+			switch t.match(filepath.Join(root, e.Name())) {
+			case outsideGroup:
+				missing.outside++
+			case groupUnavailable:
+				missing.unavailable++
+			case taskSelected:
 				pids = append(pids, pid)
 				if len(pids) > t.Expected {
 					return nil, errors.New("ambiguous --comm selection, narrow the cgroup or supply explicit PIDs")
@@ -110,7 +163,8 @@ func (t Target) resolve(root string) ([]Target, error) {
 			}
 		}
 		if len(pids) < t.Expected {
-			return nil, nil
+			missing.selected = len(pids)
+			return nil, missing
 		}
 	}
 	var selected []Target
@@ -132,10 +186,14 @@ func (t Target) resolve(root string) ([]Target, error) {
 }
 
 func (t Target) selectTargets(ctx context.Context, root string) ([]Target, error) {
+	var missing *incompleteSelection
 	libraryPending := false
 	waitError := func(err error) error {
 		if libraryPending {
 			return fmt.Errorf("matched --comm but no matching libfabric or EFA provider mapping on at least one target, check for a Socket run or --lib mismatch: %w", err)
+		}
+		if missing != nil {
+			return fmt.Errorf("waiting for --comm: %v: %w", missing, err)
 		}
 		return fmt.Errorf("waiting for --comm: %w", err)
 	}
@@ -149,11 +207,14 @@ func (t Target) selectTargets(ctx context.Context, root string) ([]Target, error
 			return nil, waitError(err)
 		}
 		found, err := t.resolve(root)
-		if err != nil {
+		if err != nil && !errors.As(err, &missing) {
 			return nil, err
 		}
+		if err != nil && !t.Wait {
+			return nil, fmt.Errorf("%w. Use --wait to allow for startup", err)
+		}
 		libraryPending = false
-		if len(found) > 0 {
+		if err == nil {
 			ready := true
 			if t.Wait && (t.Layer == "ofi" || t.Layer == "both") {
 				for _, one := range found {
@@ -170,9 +231,6 @@ func (t Target) selectTargets(ctx context.Context, root string) ([]Target, error
 			if ready {
 				return found, nil
 			}
-		}
-		if !t.Wait {
-			return nil, errors.New("no complete task set found, verify --comm and --cgroup or use --wait")
 		}
 		select {
 		case <-ctx.Done():

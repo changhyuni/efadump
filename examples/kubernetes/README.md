@@ -46,6 +46,8 @@ efadump -i both --ofi-ops mr --comm all_reduce_perf \
 
 Start the launcher after starting the trace. Discovery uses cgroup v2 and selects the processes once. A startup barrier can help capture the earliest calls. Check each PID, the selected OFI function count and loss counters on stderr. Use a fresh output path for each run.
 
+The Pod selector accepts a separate `cri-containerd-<id>.scope` and a single `.slice:cri-containerd:<id>` component. If the name matches outside the Pod, confirm the worker and retrieve the current UID again. If the cgroup path is unavailable, check the tracer's view of `/proc/PID/cgroup` for a non-root `0::` path. For each attached PID, `OFI image=` shows the mapped library path.
+
 Compare an untraced baseline, `-i driver` and `-i both --ofi-ops mr` with identical hosts, placement, message sizes and warmup. Repeat each run. Compare bandwidth at each size, validation errors, per-rank drops and capture bytes. Avoid full data tracing in a throughput baseline. To inspect one rank after the run, use `efadump -r job.pcapng --mr-summary 'pid = 12345 and mr'` with its host PID. For activity during registration, [record separate per-port samples](../../docs/USAGE.md#compare-registrations-with-port-activity).
 
 ## Trace a stripped provider
@@ -112,8 +114,15 @@ This optional check is independent of the host-memory lab below. It uses only `k
 
 ```bash
 kubectl config current-context
+umask 077
 python3 -B examples/kubernetes/placement.py \
-  --namespace training --pod worker-0 --container trainer
+  --namespace training --pod worker-0 --container trainer > placement.json
+```
+
+Save the snapshot while the container is running. Once the Pod shows `Completed`, replay the saved file. Live inspection cannot reconstruct an earlier allocation.
+
+```bash
+./bin/efadump explain placement --expect-efa 10 < placement.json
 ```
 
 The CLI embeds this helper. It reads the selected running Pod twice to detect replacement or a container restart. For a device plugin request the helper tries to get the assigned Node and read EFA allocatable capacity. If that read is unavailable, the request is still reported. With explicit DRA claims it also needs permission to get those namespaced ResourceClaims and list ResourceSlices. Slice queries are filtered by node and driver. Keep helper output private because it can include PCI identifiers. Pipe it to `./bin/efadump explain placement --expect-efa 10` for an aggregate report.

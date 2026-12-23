@@ -22,7 +22,7 @@
 
 efadump traces memory registrations and libfabric calls for selected processes on AWS Elastic Fabric Adapter (EFA). It uses eBPF to collect host events. Apply tcpdump-style filters in the terminal or save events to a pcapng file.
 
-**v0.6.0 preview.** Trace on Linux x86-64. Replay captures and analyze logs on Linux or macOS. Review [validation coverage](docs/VALIDATION.md) before tracing a training job.
+**v0.6.1 preview.** Trace on Linux x86-64. Replay captures and analyze logs on Linux or macOS. Review [validation coverage](docs/VALIDATION.md) before tracing a training job.
 
 ## Quick start
 

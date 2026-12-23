@@ -1,4 +1,4 @@
-.TH EFADUMP 1 "December 22, 2026" "efadump" "User Commands"
+.TH EFADUMP 1 "December 23, 2026" "efadump" "User Commands"
 .SH NAME
 efadump \- trace AWS EFA call metadata or read saved event captures
 .SH SYNOPSIS
@@ -118,6 +118,7 @@ for up to 16 host PIDs. The default layer is driver. Use
 and
 .B \-\-symbols
 for an exact mapped provider library and matching debug file.
+OFI attachment reports the mapped library path and target PID on stderr.
 .TP
 .B \-\-ofi\-ops LIST
 Limit OFI attachment to a comma-separated subset of mr, write, read,
@@ -130,6 +131,10 @@ Use \-\-wait with \-\-wait\-timeout TIME (default 30s) for startup.
 Use \-\-cgroup PATH for an exact cgroup v2 path,
 \-\-cgroup\-prefix PATH for a subtree or \-\-pod\-uid UID
 for a Kubernetes Pod in the unified hierarchy.
+Use the original Pod UID for containerd paths ending in
+.slice:cri\-containerd:<id> as well as separate scope components.
+Selection errors distinguish name matches outside the requested Pod
+from tasks without a visible cgroup v2 path.
 A single match is required unless \-\-expect\-pids N and a cgroup are specified.
 Targets are selected once. Supply a PID or a task name.
 Use \-vv for the full available verifier log.
@@ -243,6 +248,7 @@ Read one efadump/placement/1 snapshot of at most 8 MiB from stdin.
 Alternatively, supply the namespace, Pod and container together to run
 the embedded Python 3 helper with kubectl get in the current context.
 This reads the running Pod and any referenced claims and relevant slices.
+After a Pod completes, use a snapshot saved while the container was running.
 For device plugin requests the helper also tries to read the assigned
 Node's EFA allocatable capacity. This cannot confirm container assignment.
 PCIe root coverage and process visibility are separate from allocation.
@@ -261,7 +267,9 @@ JSON from stdin. Both snapshots must cover the same two workers.
 Alternatively,
 .B \-\-instances
 with two comma-separated EC2 instance IDs invokes AWS CLI v2 for read-only
-lookups in the configured region. The first uncovered pair uses zero-based
+lookups in the configured region. The default image includes AWS CLI v2.
+Standalone installations need aws on PATH for this mode.
+The first uncovered pair uses zero-based
 array indices. With live lookups,
 .B \-\-show\-ids
 also prints that pair's interface and shared group IDs. Keep them private. With

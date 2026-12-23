@@ -147,6 +147,25 @@ esac
 	if !strings.Contains(out, "minimum_shortfall=1") || !strings.Contains(out, "recognized_efa=1") || strings.Contains(out+log, "private") {
 		t.Fatal(out, log)
 	}
+	for _, tc := range []struct{ status, hint string }{
+		{`{"phase":"Succeeded","message":"private"}`, "Pod completed"},
+		{`{"phase":"Failed"}`, "phase Failed"},
+		{`{"phase":"Pending"}`, "Pod is Pending"},
+		{`{"phase":"Running","containerStatuses":[{"name":"trainer","state":{"terminated":{"reason":"Completed"}}}]}`, "container completed"},
+		{`{"phase":"Running","containerStatuses":[{"name":"trainer","state":{"terminated":{"reason":"private"}}}]}`, "container terminated"},
+		{`{"phase":"Running","containerStatuses":[]}`, "not running"},
+	} {
+		stub := "#!/bin/sh\necho private >&2\n" +
+			`echo '{"metadata":{"namespace":"training","name":"worker","uid":"private-uid"},"spec":{"containers":[{"name":"trainer"}]},"status":` + tc.status + "}'\n"
+		if err := os.WriteFile(mock, []byte(stub), 0700); err != nil {
+			t.Fatal(err)
+		}
+		var out, log bytes.Buffer
+		err := Explain(context.Background(), append(args, "--json"), bytes.NewReader(nil), &out, &log)
+		if err == nil || !strings.Contains(err.Error(), tc.hint) || strings.Contains(err.Error(), "private") || out.Len() != 0 || log.Len() != 0 {
+			t.Fatal(tc.hint, err, out.String(), log.String())
+		}
+	}
 	if err := os.WriteFile(mock, []byte("#!/bin/sh\necho private >&2\nexit 1\n"), 0700); err != nil {
 		t.Fatal(err)
 	}

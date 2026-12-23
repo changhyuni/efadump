@@ -126,3 +126,13 @@ func TestEC2ExplicitIDs(t *testing.T) {
 		}
 	}
 }
+
+func TestEC2MissingCLI(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	var out, log bytes.Buffer
+	err := Explain(context.Background(), []string{"--instances", instances}, strings.NewReader(""), &out, &log)
+	if err == nil || !strings.Contains(err.Error(), "AWS CLI v2") || !strings.Contains(err.Error(), "--interfaces") ||
+		strings.Contains(err.Error(), instances) || out.Len() != 0 || log.Len() != 0 {
+		t.Fatal(err, out.String(), log.String())
+	}
+}
