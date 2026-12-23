@@ -4,7 +4,7 @@
 
 ## Test results
 
-### Unreleased
+### 0.6.1 preview
 
 Regression tests exercise containerd cgroup components, mismatched Pod UIDs and unavailable cgroup paths. A local mapped shared object checks that OFI reports its pathname while the tracer holds a file descriptor. Stub Kubernetes responses cover Pod completion during inspection and individual container states.
 

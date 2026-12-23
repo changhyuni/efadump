@@ -28,7 +28,7 @@ The last step installs `efadump` and its [manual](efadump.1) for the current use
 **From a release archive.** Download the archive and `SHA256SUMS` from the same release. Verify the checksum before extracting the archive.
 
 ```bash
-name=efadump_0.6.0_linux_amd64
+name=efadump_0.6.1_linux_amd64
 grep -F "  $name.tar.gz" SHA256SUMS | sha256sum -c -
 tar -xzf "$name.tar.gz"
 cd "$name"
@@ -448,7 +448,7 @@ demo=examples/efa-connect
 
 #### Check two EC2 workers
 
-For live lookups, the default image built from this revision includes [AWS CLI v2](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-docker.html). Standalone binaries require `aws` on `PATH`. The v0.6.0 image and the `minimal` build target support offline snapshots. Check a local build with `docker run --rm --network=none --entrypoint aws efadump:local --version`.
+For live lookups, the `ghcr.io/changhyuni/efadump:v0.6.1` image includes [AWS CLI v2](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-docker.html). Standalone binaries require `aws` on `PATH`. The v0.6.0 image and the `minimal` build target support offline snapshots. Check the packaged client with `docker run --rm --network=none --entrypoint aws ghcr.io/changhyuni/efadump:v0.6.1 --version`.
 
 Use a trusted AWS profile or workload role and set the region. Run as an ordinary user. For EKS, verify the current context and choose two running Pods from the failed job on different nodes. Replace the names below. Skip the Kubernetes lookups if you already know the two EC2 instance IDs.
 
