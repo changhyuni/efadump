@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Match containerd `.slice:cri-containerd:<id>` paths with `--pod-uid`. Explain name matches outside the selected Pod and missing cgroup visibility.
+- Show the mapped OFI library path and target PID on attachment.
+- Explain why live placement inspection stops when a Pod or container has finished.
+- Include AWS CLI v2 in the default container image for live EC2 security group checks. Use the `minimal` build target for a smaller image with offline checks.
+
 ## 0.6.0 - Preview
 
 - Limit live OFI probes with `--ofi-ops` or a compatible display filter. Select a cgroup v2 subtree or a Kubernetes Pod UID before container startup.
