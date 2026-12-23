@@ -80,9 +80,12 @@ For a local check on Linux x86-64, use the static CLI built by Make.
 make
 docker build --network=none -f scripts/Dockerfile -t efadump:local bin
 docker run --rm --network=none efadump:local -i demo --count write
+docker run --rm --network=none --entrypoint aws efadump:local --version
 ```
 
-Expect `2`. The image runs as UID 65532 and contains only the CLI. Use a separate approved lab image for a shell, AWS CLI, kubectl, Python or libfabric dependencies.
+Expect `2` and an AWS CLI v2 version string. The default image runs as UID 65532 and includes a digest-pinned AWS CLI for live security group checks. Check the upstream version and digest together when updating the base image. Use a separate client with kubectl and Python for live placement checks.
+
+To build a smaller image with offline security group checks, add `--target minimal` to the build command. This target contains only the static efadump binary.
 
 ## Recovery
 

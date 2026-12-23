@@ -4,6 +4,12 @@
 
 ## Test results
 
+### Unreleased
+
+Regression tests exercise containerd cgroup components, mismatched Pod UIDs and unavailable cgroup paths. A local mapped shared object checks that OFI reports its pathname while the tracer holds a file descriptor. Stub Kubernetes responses cover Pod completion during inspection and individual container states.
+
+AWS CLI v2.44.7 from the pinned Linux x86-64 image was tested against a loopback EC2 endpoint with synthetic credentials. The test checked both describe requests and both interface types. With `--require-self-rules`, missing self rules returned status 1 and complete rules returned 0. Live EC2, EFA and Kubernetes checks remain open.
+
 ### 0.6.0 preview
 
 A synthetic base and RDM symbol inventory selects 6 of 41 functions with `--ofi-ops mr`. This checks the attach list only. Measure throughput and event loss using the [three-run comparison](https://github.com/changhyuni/efadump/tree/main/examples/kubernetes#trace-a-pod-before-the-ranks-start). Regression tests cover PID-scoped MR pairing, counter windows, MPI aborts after EFA selection, consolidated launcher logs, cgroup boundaries and optional device plugin capacity checks. Live EFA, Kubernetes and AWS API validation of these changes remains open.
