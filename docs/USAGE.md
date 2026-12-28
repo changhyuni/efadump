@@ -15,6 +15,8 @@ efadump -i demo --count 'write and retry'
 
 Expect `1`. The executable is installed in `GOBIN` or the default Go bin directory. Replace `./bin/efadump` below with its installed path. On a Mac, run `make` in a checkout for a local offline CLI. The optional Linux extcap installer is separate.
 
+`efadump --version` reports the source version. For a build installed at a specific commit, use `go version -m "$(command -v efadump)"` to check the module version and record the revision with your results.
+
 **From source.** Install Go 1.23 or later. On Debian or Ubuntu, run the following from the repository root.
 
 ```bash
@@ -28,7 +30,7 @@ The last step installs `efadump` and its [manual](efadump.1) for the current use
 **From a release archive.** Download the archive and `SHA256SUMS` from the same release. Verify the checksum before extracting the archive.
 
 ```bash
-name=efadump_0.6.1_linux_amd64
+name=efadump_0.6.2_linux_amd64
 grep -F "  $name.tar.gz" SHA256SUMS | sha256sum -c -
 tar -xzf "$name.tar.gz"
 cd "$name"
@@ -152,7 +154,11 @@ On attachment, `OFI image=` shows the library path from the target process's map
 
 `--ofi-ops` takes a comma-separated list of `mr`, `write`, `read`, `send`, `recv`, `tsend` and `trecv`. It limits OFI attachment only. An operation or source filter can narrow the set further. For example, `-i both --pid 12345 'mr'` avoids data probes. The full filter still runs on returned events. Predicates that need runtime data such as bytes or return codes cannot eliminate probes on their own.
 
-Unfiltered `-i both` and `-i ofi` still trace all supported operations. On a busy job this can reduce throughput, fill the ring and grow the capture rapidly. Compare the selected and available function counts on stderr. Check loss and use a short window for data operations. A quiet driver trace can also indicate that libfabric was absent at attachment. Check the final NCCL network and library load time.
+Unfiltered `-i both` and `-i ofi` request every supported OFI operation. If the selection includes data operations, the CLI warns once on stderr before waiting for ranks. `--mr-summary` only adds a report. Pair it with `--ofi-ops mr` to avoid data probes.
+
+In [one eight-rank capture](VALIDATION.md#062-preview), full tracing reduced bus bandwidth by 40% and lost about 72% of trace events. Start with one rank and a short window when you need data operations. Compare the selected and available function counts and check each rank's ring drops before interpreting the capture. Increasing `-B` gives the reader more room for bursts while the workload still pays for every probe invocation.
+
+A quiet driver trace can also indicate that libfabric was absent at attachment. Check the final NCCL network and library load time.
 
 ### Check provider symbols
 
@@ -458,7 +464,7 @@ demo=examples/efa-connect
 
 #### Check two EC2 workers
 
-For live lookups, the `ghcr.io/changhyuni/efadump:v0.6.1` image includes [AWS CLI v2](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-docker.html). Standalone binaries require `aws` on `PATH`. The v0.6.0 image and the `minimal` build target support offline snapshots. Check the packaged client with `docker run --rm --network=none --entrypoint aws ghcr.io/changhyuni/efadump:v0.6.1 --version`.
+For live lookups, the `ghcr.io/changhyuni/efadump:v0.6.2` image includes [AWS CLI v2](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-docker.html). Standalone binaries require `aws` on `PATH`. The v0.6.0 image and the `minimal` build target support offline snapshots. Check the packaged client with `docker run --rm --network=none --entrypoint aws ghcr.io/changhyuni/efadump:v0.6.2 --version`.
 
 Use a trusted AWS profile or workload role and set the region. Run as an ordinary user. For EKS, verify the current context and choose two running Pods from the failed job on different nodes. Replace the names below. Skip the Kubernetes lookups if you already know the two EC2 instance IDs.
 
@@ -729,7 +735,9 @@ Open [efadump-demo.pcapng](../examples/efadump-demo.pcapng) or stream events as 
 
 Read request size in **Info** or the JSON `bytes` field. **Length** measures the encoded event. With Lua, right-click `efadump.bytes` and select **Apply as Column**. The demo has no CQ errors. On a capture with errors, the Lua filter derives each label from the event even if an older file has no descriptive frame comment.
 
-On Linux, run `bash scripts/install-wireshark.sh` as your desktop user and restart Wireshark. Choose **Demo events** or configure **Live EFA events** with a host PID, layer and duration. The installer grants no extra privileges. Remove an old version with `bash scripts/install-wireshark.sh uninstall` from its original directory before upgrading.
+On Linux, run `bash scripts/install-wireshark.sh` as your desktop user and restart Wireshark. Choose **Demo events** or configure **Live EFA events** with a host PID, layer and duration. Under **Trace layer**, the default is **Driver registrations**. Choose **Driver and OFI registrations only** for the equivalent of `-i both --ofi-ops mr`. The two **high overhead** choices include data probes. A Wireshark display filter runs after capture and cannot reduce probe overhead.
+
+The installer grants no extra privileges. Remove an old version with `bash scripts/install-wireshark.sh uninstall` from its original directory before upgrading.
 
 For Lua alone, copy [efadump.lua](../wireshark/efadump.lua) to the personal Lua plugins folder shown in **About Wireshark > Folders**. On Linux, `WS_PLUGIN_DIR` and `WS_EXTCAP_DIR` override the installer paths.
 

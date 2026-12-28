@@ -123,7 +123,14 @@ OFI attachment reports the mapped library path and target PID on stderr.
 .B \-\-ofi\-ops LIST
 Limit OFI attachment to a comma-separated subset of mr, write, read,
 send, recv, tsend and trecv. Source and operation filters can narrow
-the set further. Data probes can reduce throughput and cause event loss.
+the set further. The default includes all supported OFI operations.
+Data probes can reduce throughput and cause trace event loss.
+The CLI warns once on stderr before target discovery if the selection
+includes data operations. Use
+.B \-\-ofi\-ops mr
+to trace provider registrations only.
+.B \-\-mr\-summary
+adds a report without changing probe selection.
 .TP
 .B \-\-comm NAME
 Select an exact Linux task name of up to 15 bytes.
