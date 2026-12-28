@@ -239,6 +239,16 @@ Record which of `efa_mr_`, `efa_mr_cache_`, `efa_rdm_mr_` and `efa_proto_mr_` ha
 
 Test DMA-BUF, CUDA memory, device-initiated transfers and container PID visibility separately. Record versions and aggregate counts only. Follow the [capture policy](../SECURITY.md) before sharing results.
 
+### Validate peer lifetimes and traffic direction
+
+Run this check on two authorized, isolated EFA workers. The [published 0.6.2 measurements](#062-preview) predate these probes. Record the tested revision, kernel, driver and workload versions.
+
+1. Run `efadump peers --demo --json`. Expect two creates and two corresponding destroys without address fields. Repeat with `--show-addresses`. Only AH rows should have a GID and only QP rows should have a local QP number.
+2. Start [peer tracing](USAGE.md#observe-address-handles-and-queue-pairs) before initialization. Begin with a single rank and then select the ranks in one Pod. Confirm the four driver functions attach and inspect per-PID loss diagnostics. Compare observed local device names with `efadump devices`.
+3. Use a private snapshot and a fresh two-worker exchange. Check a resolved AH against the receiving worker's independently verified interface and card. Leave unrecognized GIDs unresolved. Repeat with address display disabled.
+4. Sample `counters --all-efa --directions --json` on both workers while one sends a known RDMA write workload. Check for an increase in `rdma_write_recv_bytes` on the recipient. Reverse the roles and repeat. Verify the TX and RX deltas separately. Record missing or reset counters as inconclusive.
+5. Compare repeated untraced and traced collective runs under the same placement. Record throughput, workload errors, paired IDs, unmatched destroys and probe loss. A late attachment should capture only subsequent activity. Share aggregate measurements only.
+
 ### Optional vLLM and NIXL experiment
 
 Use a dedicated prefill and decode pair with a confirmed [NIXL LIBFABRIC backend](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/efa-start-nixl.html). Check the installed vLLM version against its [connector metrics](https://docs.vllm.ai/en/latest/features/nixl_connector_usage/). Keep request count, prompt length, batching and placement fixed.

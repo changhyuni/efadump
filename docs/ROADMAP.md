@@ -12,6 +12,16 @@ The current preview supports live tracing on Linux x86-64 and offline analysis o
 | 0.7.0 | NCCL workloads | Compare repeated baseline and traced runs with the same ranks, placement and message sizes. Report throughput, latency and loss. |
 | 1.0.0 | CLI and capture compatibility | Define supported platforms, test older captures against the current reader and document migration and deprecation rules. |
 
+## Peer and operation diagnostics
+
+Start with [AH and QP lifetime checks](VALIDATION.md#validate-peer-lifetimes-and-traffic-direction) and measured port counters. The following work depends on separate validation.
+
+- Resolve an OFI operation through its address vector and local endpoint. Test handle reuse, multi-rail workloads, late attachment and missing debug information. Leave ambiguous mappings unknown.
+- Correlate submissions with actual completion records, including errors and suppressed completions. A poll call alone cannot establish the result or latency of one operation.
+- Compare a bounded in-kernel aggregate by process, peer and operation with a short full trace. Report missing mappings, map pressure and throughput overhead. Aggregation still incurs probe cost.
+
+Keep address display opt-in. Exclude payloads, memory addresses and MR keys. Validate each workload and provider build separately before claiming support.
+
 ## Help validate EFA
 
 1. Run the [host test](VALIDATION.md#efa-hardware-test-plan) or [Kubernetes lab](https://github.com/changhyuni/efadump/tree/main/examples/kubernetes) on an authorized test system. Start with one process and host memory.
