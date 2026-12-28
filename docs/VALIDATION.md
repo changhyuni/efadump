@@ -6,6 +6,24 @@
 
 ### 0.6.2 preview
 
+#### Published release
+
+The [v0.6.2 release](https://github.com/changhyuni/efadump/releases/tag/v0.6.2) was tested on two EFA workers with eight H200 GPUs each. The separate tracer container matched the published image digest and Linux amd64 binary. The Linux amd64 and macOS arm64 archives passed checksum verification.
+
+With `-i both --ofi-ops mr`, all eight local ranks reported `symbol_source=target_debug` and selected six of 41 functions. `doctor` matched all 17 reference symbols. All 2,136 driver registrations paired with releases. The rings dropped no events.
+
+| NCCL all-reduce, 16 GiB | Bus bandwidth (GB/s) | Change from baseline |
+| --- | ---: | ---: |
+| No tracing | 488.24 | Baseline |
+| `-i driver` | 488.36 | +0.02% |
+| `-i both --ofi-ops mr` | 487.76 | -0.10% |
+
+Only the earlier PR build below measured full OFI throughput. The release warned for full OFI and selected data probes. Driver and MR-only captures stayed quiet.
+
+[Wireshark extcap](USAGE.md#wireshark) offered `ofi-mr` and `both-mr` and rejected an invalid layer. In this run the rank loaded libfabric about seven seconds after startup. Starting `both-mr` then captured 806 event records from one rank, including the initial registrations. Live placement inspection worked on macOS and reported missing `kubectl` in the tracer image.
+
+#### Earlier PR build
+
 A field test used [commit `2ee7eae029fb`](https://github.com/changhyuni/efadump/commit/2ee7eae029fba0745148665a958ced8d7239ea1c) built for Linux amd64 in the v0.6.1 tracer image. Only the binary changed. The workload ran in a separate container on each of two EFA workers with eight H200 GPUs each. `--pod-uid` selected the eight local ranks on one worker. These measurements cover the symbol lookup fix, before the warning and Wireshark selector changes.
 
 On the same rank, `doctor` went from 0 matched probes with v0.6.1 to 41 with `symbol_source=target_debug`. All 17 reference symbols matched. Every traced rank selected six of 41 functions for MR capture and all 41 for full OFI capture.
