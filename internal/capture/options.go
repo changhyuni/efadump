@@ -24,14 +24,8 @@ type options struct {
 
 func (c *options) flags(f *flag.FlagSet, o *output) {
 	c.target.Flags(f)
-	f.StringVar(&c.target.Comm, "comm", "", "exact Linux task name")
-	f.StringVar(&c.target.Cgroup, "cgroup", "", "exact unified cgroup path for --comm")
-	f.StringVar(&c.target.CgroupPrefix, "cgroup-prefix", "", "unified cgroup subtree for --comm")
-	f.StringVar(&c.target.PodUID, "pod-uid", "", "Kubernetes pod UID for --comm")
+	c.target.TaskFlags(f)
 	f.StringVar(&c.ofiOps, "ofi-ops", "", "comma-separated OFI operations to attach")
-	f.IntVar(&c.target.Expected, "expect-pids", 1, "expected task count for --comm")
-	f.BoolVar(&c.target.Wait, "wait", false, "wait for the requested task set")
-	f.DurationVar(&c.target.WaitTimeout, "wait-timeout", 30*time.Second, "maximum task discovery time")
 	f.IntVar(&c.target.BufferKiB, "B", 4096, "live ring buffer in KiB")
 	for _, name := range []string{"i", "interface"} {
 		f.StringVar(&c.source, name, "", "event source, see -D")
