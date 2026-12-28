@@ -737,6 +737,8 @@ Read request size in **Info** or the JSON `bytes` field. **Length** measures the
 
 On Linux, run `bash scripts/install-wireshark.sh` as your desktop user and restart Wireshark. Choose **Demo events** or configure **Live EFA events** with a host PID, layer and duration. Under **Trace layer**, the default is **Driver registrations**. Choose **Driver and OFI registrations only** for the equivalent of `-i both --ofi-ops mr`. The two **high overhead** choices include data probes. A Wireshark display filter runs after capture and cannot reduce probe overhead.
 
+For any OFI layer, start capture as soon as the target rank loads libfabric. Wireshark extcap does not wait for it. If you see `no matching mapped libfabric.so`, run [`efadump doctor --pid "$PID"`](#check-provider-symbols) with the host PID and retry when the expected `OFI image=` appears.
+
 The installer grants no extra privileges. Remove an old version with `bash scripts/install-wireshark.sh uninstall` from its original directory before upgrading.
 
 For Lua alone, copy [efadump.lua](../wireshark/efadump.lua) to the personal Lua plugins folder shown in **About Wireshark > Folders**. On Linux, `WS_PLUGIN_DIR` and `WS_EXTCAP_DIR` override the installer paths.
