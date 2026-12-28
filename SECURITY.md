@@ -12,7 +12,7 @@ Review the executable and any Lua plugin before installation. Run Wireshark as a
 
 ## Protect capture data
 
-Keep per-attempt `--show-stream-key` JSON and verbose verifier logs private. The former contains hostnames and process IDs. Neither option is required for summary checks. Only use trusted build-ID debug files. The built-in symbol search is local.
+Keep per-attempt `--show-stream-key` JSON and verbose verifier logs private. The former contains hostnames and process IDs. Neither option is required for summary checks. Use trusted workloads and debug files. For stripped providers, the local build-ID lookup can also read the selected process's debug tree. A matching build ID checks correspondence with the library. It does not authenticate the publisher. Use `--symbols` with a trusted matching file to override automatic lookup. efadump never downloads or executes debug files.
 
 Run `doctor --nccl-plugin FILE` as an ordinary user inside the intended workload environment. Use a trusted local ELF file. The check reads dynamic symbols and compares file identities for search candidates from the current process environment. It never loads a plugin, invokes a loader or reads another process's environment. The report omits paths and raw environment values.
 

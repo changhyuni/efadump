@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Resolve matching build-ID debug files in the target process's filesystem when the tracer lacks them. Report `symbol_source` in `doctor` and live OFI diagnostics.
+- Explain missing kubectl and distinguish device plugin capacity from DRA device counts in `explain placement`.
+
 ## 0.6.1 - Preview
 
 - Match containerd `.slice:cri-containerd:<id>` paths with `--pod-uid`. Explain name matches outside the selected Pod and missing cgroup visibility.
@@ -9,7 +12,7 @@
 - Explain why live placement inspection stops when a Pod or container has finished.
 - Include AWS CLI v2 in the default container image for live EC2 security group checks. Use the `minimal` build target for a smaller image with offline checks.
 
-The default Linux image adds about 147 MB of compressed layers. Standalone binaries still require AWS CLI v2 on PATH for live lookups. The EC2 checks used a local test endpoint. Live EFA, Kubernetes and AWS verification of this preview remains open.
+The default Linux image adds about 147 MB of compressed layers. Standalone binaries still require AWS CLI v2 on PATH for live lookups. The initial EC2 checks used a local test endpoint. [Follow-up validation](docs/VALIDATION.md#061-preview) covers a two-worker job, a live security group lookup and the OFI symbol limitation in the default image.
 
 ## 0.6.0 - Preview
 
