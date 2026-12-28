@@ -251,11 +251,11 @@ func (w *synchronizedLog) Write(p []byte) (int, error) {
 	return w.w.Write(p)
 }
 
-type runTarget func(context.Context, Target, time.Duration, func(Event) error, io.Writer) error
+type runTarget[T any] func(context.Context, Target, time.Duration, func(T) error, io.Writer) error
 
 // Run an independent PID-filtered collection per rank. Event callbacks and
 // writes are serialized. Any failure cancels the other attachments.
-func runTargets(ctx context.Context, targets []Target, d time.Duration, emit func(Event) error, log io.Writer, run runTarget) error {
+func runTargets[T any](ctx context.Context, targets []Target, d time.Duration, emit func(T) error, log io.Writer, run runTarget[T]) error {
 	if len(targets) == 1 {
 		return run(ctx, targets[0], d, emit, log)
 	}
@@ -265,7 +265,7 @@ func runTargets(ctx context.Context, targets []Target, d time.Duration, emit fun
 	var first error
 	var group sync.WaitGroup
 	output := &synchronizedLog{w: log}
-	send := func(e Event) error {
+	send := func(e T) error {
 		mu.Lock()
 		defer mu.Unlock()
 		if first == nil {
