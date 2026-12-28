@@ -220,7 +220,50 @@ func liveOne(ctx context.Context, t Target, duration time.Duration, emit func(Ev
 	if t.BufferKiB != 0 {
 		spec.Maps["events"].MaxEntries = uint32(t.BufferKiB) * 1024
 	}
-	if err = rlimit.RemoveMemlock(); err != nil {
+	attach := func(ls *links, c *ebpf.Collection) error {
+		if driver {
+			if err := ls.driver(c, log); err != nil {
+				return err
+			}
+		}
+		if ofi {
+			return ls.provider(c, t.PID, image, ps, log)
+		}
+		return nil
+	}
+	var seen bool
+	handle := func(raw []byte, boot time.Time) error {
+		ev, err := decode(raw, boot, uint32(t.PID))
+		if err != nil {
+			return err
+		}
+		seen = true
+		return emit(ev)
+	}
+	if err := stream(ctx, t, fd, duration, spec, attach, handle, log); err != nil {
+		return err
+	}
+	if !seen {
+		if noLibrary {
+			if dead, pollErr := exited(fd); pollErr == nil && !dead {
+				_, err := mappedLibrary(t.PID, "")
+				noLibrary = errors.Is(err, errUnmapped)
+			}
+		}
+		if noLibrary {
+			fmt.Fprintf(log, "pid=%d no matching returns. No verified libfabric or EFA provider mapping at attachment. Check for Socket selection or late library loading.\n", t.PID)
+		} else {
+			fmt.Fprintf(log, "pid=%d No matching returns in this window. Check MR caching, provider path, timing and symbol coverage.\n", t.PID)
+		}
+	}
+	return nil
+}
+
+// stream shares target checks, detach-before-flush semantics and loss
+// reporting across the independent capture and resource collections.
+func stream(ctx context.Context, t Target, fd int, duration time.Duration, spec *ebpf.CollectionSpec,
+	attach func(*links, *ebpf.Collection) error, handle func([]byte, time.Time) error, log io.Writer) error {
+	if err := rlimit.RemoveMemlock(); err != nil {
 		fmt.Fprintln(log, "warning: memlock:", err)
 	}
 	c, err := ebpf.NewCollection(spec)
@@ -246,15 +289,8 @@ func liveOne(ctx context.Context, t Target, duration time.Duration, emit func(Ev
 	}
 	var ls links
 	defer ls.close()
-	if driver {
-		if err = ls.driver(c, log); err != nil {
-			return err
-		}
-	}
-	if ofi {
-		if err = ls.provider(c, t.PID, image, ps, log); err != nil {
-			return err
-		}
+	if err := attach(&ls, c); err != nil {
+		return err
 	}
 	fmt.Fprintf(log, "tracing host pid=%d layer=%s duration=%s UTC\n", t.PID, t.Layer, duration)
 	done := make(chan struct{})
@@ -290,7 +326,6 @@ func liveOne(ctx context.Context, t Target, duration time.Duration, emit func(Ev
 	}()
 	defer func() { close(done); <-stopped; ls.close(); reportIssues(c.Maps["issues"], log, t.PID) }()
 	var rec ringbuf.Record
-	var seen bool
 	for {
 		err := reader.ReadInto(&rec)
 		if errors.Is(err, ringbuf.ErrFlushed) {
@@ -299,26 +334,8 @@ func liveOne(ctx context.Context, t Target, duration time.Duration, emit func(Ev
 		if err != nil {
 			return err
 		}
-		ev, err := decode(rec.RawSample, boot, uint32(t.PID))
-		if err != nil {
+		if err := handle(rec.RawSample, boot); err != nil {
 			return err
-		}
-		seen = true
-		if err = emit(ev); err != nil {
-			return err
-		}
-	}
-	if !seen {
-		if noLibrary {
-			if dead, pollErr := exited(fd); pollErr == nil && !dead {
-				_, err := mappedLibrary(t.PID, "")
-				noLibrary = errors.Is(err, errUnmapped)
-			}
-		}
-		if noLibrary {
-			fmt.Fprintf(log, "pid=%d no matching returns. No verified libfabric or EFA provider mapping at attachment. Check for Socket selection or late library loading.\n", t.PID)
-		} else {
-			fmt.Fprintf(log, "pid=%d No matching returns in this window. Check MR caching, provider path, timing and symbol coverage.\n", t.PID)
 		}
 	}
 	return nil

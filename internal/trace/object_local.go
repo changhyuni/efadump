@@ -7,3 +7,6 @@ import _ "embed"
 
 //go:embed trace.o
 var object []byte
+
+//go:embed peers.o
+var peerObject []byte

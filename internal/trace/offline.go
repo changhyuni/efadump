@@ -17,3 +17,7 @@ func Live(context.Context, Target, time.Duration, func(Event) error, io.Writer) 
 func checkPID(int) error                                                              { return errLive }
 func mappedLibrary(int, string) (providerImage, error)                                { return providerImage{}, errLive }
 func targetDebugFile(string, string) (*elf.File, error)                               { return nil, errLive }
+
+func livePeers(context.Context, Target, time.Duration, bool, func(peerEvent) error, io.Writer) error {
+	return errLive
+}

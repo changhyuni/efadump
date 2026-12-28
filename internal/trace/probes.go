@@ -47,6 +47,23 @@ type Target struct {
 
 // Flags registers the process and library selectors shared by trace and doctor.
 func (t *Target) Flags(f *flag.FlagSet) {
+	t.pidFlags(f)
+	f.StringVar(&t.Lib, "lib", "", "mapped provider library")
+	f.StringVar(&t.Symbols, "symbols", "", "matching provider debug file")
+}
+
+// TaskFlags registers command and workload selection for live probes.
+func (t *Target) TaskFlags(f *flag.FlagSet) {
+	f.StringVar(&t.Comm, "comm", "", "exact Linux task name")
+	f.StringVar(&t.Cgroup, "cgroup", "", "exact unified cgroup path for --comm")
+	f.StringVar(&t.CgroupPrefix, "cgroup-prefix", "", "unified cgroup subtree for --comm")
+	f.StringVar(&t.PodUID, "pod-uid", "", "Kubernetes pod UID for --comm")
+	f.IntVar(&t.Expected, "expect-pids", 1, "expected task count for --comm")
+	f.BoolVar(&t.Wait, "wait", false, "wait for the requested task set")
+	f.DurationVar(&t.WaitTimeout, "wait-timeout", 30*time.Second, "maximum task discovery time")
+}
+
+func (t *Target) pidFlags(f *flag.FlagSet) {
 	f.Func("pid", "host PID (repeat for live capture), or one PID from the hook log", func(s string) error {
 		pid, err := strconv.Atoi(s)
 		if err != nil || pid < 1 || pid > 1<<31-1 {
@@ -65,8 +82,6 @@ func (t *Target) Flags(f *flag.FlagSet) {
 		t.Additional = append(t.Additional, pid)
 		return nil
 	})
-	f.StringVar(&t.Lib, "lib", "", "mapped provider library")
-	f.StringVar(&t.Symbols, "symbols", "", "matching provider debug file")
 }
 
 var podUID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)

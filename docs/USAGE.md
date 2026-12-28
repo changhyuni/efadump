@@ -6,7 +6,7 @@
 
 Live capture runs on Linux x86-64. Replay, conversion, filtering and log analysis also run on macOS with Intel or Apple Silicon. You can open the [sample capture](../examples/efadump-demo.pcapng) directly in Wireshark on any supported desktop.
 
-**With Go 1.23 or later.** The development build embeds a Linux x86-64 CO-RE object and the Kubernetes placement helper. It needs no Clang installation or local BPF headers. Pin a reviewed commit in place of `main` for reproducible installs.
+**With Go 1.23 or later.** The development build embeds the Linux x86-64 CO-RE objects and the Kubernetes placement helper. It needs no Clang installation or local BPF headers. Pin a reviewed commit in place of `main` for reproducible installs.
 
 ```bash
 go install github.com/changhyuni/efadump/cmd/efadump@main
@@ -516,7 +516,62 @@ The `efadump/security-groups/1` report counts `covered_pairs` and `interface_pai
 
 If a rule is missing, review the intended workload group with its owner. Scope the source and destination to that group. Avoid opening public access. After an approved change, repeat the check with fresh data, then rerun the same two-node all-reduce with correctness checks. Compare port deltas on both workers. The [two-worker host-memory test](https://github.com/changhyuni/efadump/tree/main/examples/kubernetes) can help isolate transport issues from GPU work.
 
+### Observe address handles and queue pairs
+
+Use `peers` to see which local EFA devices a process opens and when the driver creates or destroys an address handle (AH) or queue pair (QP). This command loads a separate probe collection with four driver entry and return pairs. It does not attach to OFI data calls. Live use requires Linux x86-64 with kernel BTF for RDMA types, the EFA driver and the same tracing privileges as `-i driver`.
+
+Try the synthetic lifecycle on Linux or macOS. The first command shows two creates followed by two destroys. The second enables address fields.
+
+```bash
+efadump peers --demo
+efadump peers --demo --show-addresses --json
+```
+
+For a live test, start before the workload initializes EFA. Use a host PID or [select the ranks in a Pod](#select-training-processes). The window starts after attachment. It defaults to ten seconds. Use `--duration 0` to continue until interruption or process exit.
+
+```bash
+sudo efadump peers --pid "$PID" --duration 10s
+sudo efadump peers --comm all_reduce_perf --pod-uid "$POD_UID" \
+  --wait --wait-timeout 60s --expect-pids 8 --duration 30s --json
+```
+
+Each line records one successful driver return. Match `pid` and `id` within a run. IDs are local to the traced process and reset on the next capture. `device` identifies the local adapter. `unmatched=true` marks a destroy without a tracked create. A late attachment, a missed return or cleanup outside the selected process can leave the history incomplete. Check `ring_dropped`, `map_failures`, `orphan_exits`, `bad_metadata` and `stale_calls` on stderr before interpreting it.
+
+An AH identifies a destination known to the driver. A QP identifies a local queue. Their lifetimes are independent. They cannot establish which QP sent a particular operation, whether traffic crossed a link or whether a remote operation completed. Peer records use text or JSON Lines. They stay out of pcapng and Wireshark extcap.
+
+#### Resolve a peer privately
+
+Only `--show-addresses` reads the destination GID of an AH or the local QP number. For a link-local GID with a [modified EUI-64](https://www.rfc-editor.org/rfc/rfc4291#appendix-A) interface identifier, `mac_candidate` is a possible MAC. Other formats keep the GID without a MAC guess. Local instance metadata describes the local interfaces. To look up a remote worker, supply a current, private EC2 inventory covering the participating workers.
+
+```bash
+umask 077
+aws ec2 describe-network-interfaces --output json \
+  --filters "Name=attachment.instance-id,Values=$WORKER_A,$WORKER_B" \
+            "Name=interface-type,Values=efa,efa-only" > interfaces.json
+sudo efadump peers --pid "$PID" --duration 10s \
+  --show-addresses --interfaces interfaces.json --json
+```
+
+Set `WORKER_A` and `WORKER_B` to authorized test instance IDs. Only the first command contacts AWS. The reader accepts one complete response up to 8 MiB and rejects duplicate MACs or ENIs. A matching attached EFA adds `peer.eni`, `peer.instance` and, when available, `peer.network_card_index`. A missing match leaves `peer` absent. Verify the inventory independently before relying on the mapping. Keep both the snapshot and output private.
+
 ### Inspect port counters
+
+Use `--directions` for a compact view per EFA port or add `--sum` for the selected adapters.
+
+```bash
+efadump counters --all-efa --directions --gb-per-sec --samples 30
+efadump counters --all-efa --directions --sum --gb-per-sec --json
+```
+
+| Text fields | Hardware counters |
+| --- | --- |
+| `tx`, `rx` | `tx_bytes`, `rx_bytes` |
+| `send`, `recv` | `send_bytes`, `recv_bytes` |
+| `write`, `write_rx` | `rdma_write_bytes`, `rdma_write_recv_bytes` |
+| `read_resp_tx`, `read_rx` | `rdma_read_resp_bytes`, `rdma_read_bytes` |
+| `rx_drops` | Dropped packet count |
+
+The [port totals](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/efa-working-monitor.html) cover all workloads using the port. Adding the operation counters to these totals can count the same traffic twice. Byte fields show deltas by default. `--gb-per-sec` leaves the drop count unchanged. JSON retains the hardware names. Use `--directions` with port scope and omit `--fields`.
 
 To watch total transmit and receive throughput in decimal GB/s with error counts, select only the counters you need.
 

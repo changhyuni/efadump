@@ -84,6 +84,17 @@ efadump \- trace AWS EFA call metadata or read saved event captures
 .RB [ \-\-json ]
 .RB [ \-\-demo ]
 .br
+.B efadump peers
+.RB ( \-\-pid
+.IR pid " ... |"
+.B \-\-comm
+.I name
+.RB | \-\-demo )
+.RB [ \-\-show\-addresses
+.RB [ \-\-interfaces
+.IR file ]]
+.RI [ options ]
+.br
 .B efadump counters
 .RB ( \-\-device
 .IR name " ... |"
@@ -302,6 +313,17 @@ for one efadump/topology/1 report, or
 .B \-\-demo
 for synthetic devices. An empty selection returns nonzero.
 .TP
+.B peers
+Observe successful EFA address handle and local queue pair creates and
+destroys. Start before initialization. Use the live process selectors
+or \-\-demo for synthetic data. The default window is ten seconds.
+Match pid and id within a run. An unmatched destroy can follow a late
+attachment. These events do not establish a QP to peer mapping or delivery.
+Only \-\-show\-addresses enables destination GIDs, candidate MACs and local
+QP numbers. With that flag, \-\-interfaces FILE can map a MAC using a
+private EC2 network interface snapshot. Keep the output private.
+Use \-\-json for JSON Lines. This command does not write pcapng.
+.TP
 .B counters
 Repeat
 .B \-\-device
@@ -317,6 +339,9 @@ Use
 with port (default), device or both. Device rows cover shared errors
 and command counters once per device. Omit \-\-port in device mode.
 All selected directories must expose supported counters.
+Use \-\-directions in port scope for TX and RX totals, send and receive
+bytes, RDMA write and read bytes by role, and receive drops. Totals can
+overlap the operation counters. Omit \-\-fields in this mode.
 Use \-\-fields with a comma-separated list and \-\-nonzero to omit zeros.
 Use \-\-gb\-per\-sec to show decimal GB/s for byte counters.
 Use \-\-sum to aggregate by scope, summing separately measured rates.

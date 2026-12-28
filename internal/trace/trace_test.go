@@ -243,6 +243,45 @@ func TestDriverVerifier(t *testing.T) {
 		t.Fatal(loadError(err, true))
 	}
 	c.Close()
+	for _, show := range []bool{false, true} {
+		peers, err := peerSpec(uint32(os.Getpid()), show)
+		if err != nil {
+			t.Fatal(err)
+		}
+		kernel := peerKernel(t, peers)
+		options := ebpf.CollectionOptions{Programs: ebpf.ProgramOptions{KernelTypes: kernel, KernelModuleTypes: map[string]*btf.Spec{}}}
+		c, err := ebpf.NewCollectionWithOptions(peers, options)
+		if err != nil {
+			t.Fatal(loadError(err, true))
+		}
+		c.Close()
+	}
+}
+
+// Some CI kernels omit RDMA types. In that case use the object's local
+// layout for verifier-only loads. No test program attaches to the host.
+// Supplying EFADUMP_TEST_BTF always requires a real matching RDMA layout.
+func peerKernel(t *testing.T, peers *ebpf.CollectionSpec) *btf.Spec {
+	t.Helper()
+	if path := os.Getenv("EFADUMP_TEST_BTF"); path != "" {
+		kernel, err := btf.LoadSpec(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return kernel
+	}
+	kernel, err := btf.LoadKernelSpec()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"ib_device", "ib_ah", "ib_qp", "rdma_ah_init_attr", "rdma_ah_attr"} {
+		var typ *btf.Struct
+		if kernel.TypeByName(name, &typ) != nil {
+			t.Logf("kernel lacks %s, verifying peer programs with local type fixtures", name)
+			return peers.Types
+		}
+	}
+	return kernel
 }
 
 func TestVerifierDiagnostics(t *testing.T) {
@@ -274,6 +313,16 @@ func TestRelocations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	checkRelocations(t, spec, kernel)
+	peers, err := peerSpec(17, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkRelocations(t, peers, peerKernel(t, peers))
+}
+
+func checkRelocations(t *testing.T, spec *ebpf.CollectionSpec, kernel *btf.Spec) {
+	t.Helper()
 	for name, p := range spec.Programs {
 		var relos []*btf.CORERelocation
 		var insts []*asm.Instruction
@@ -387,4 +436,28 @@ func inspectLibrary(t *testing.T, path string) string {
 		t.Fatal(err)
 	}
 	return buf.String()
+}
+
+func TestPeerSpec(t *testing.T) {
+	if _, err := peerSpec(0, true); err == nil {
+		t.Fatal("accepted zero PID")
+	}
+	for _, show := range []bool{false, true} {
+		spec, err := peerSpec(123, show)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(spec.Programs) != 2 || spec.Programs["peer_enter"] == nil || spec.Programs["peer_leave"] == nil ||
+			spec.Maps["events"].Type != ebpf.RingBuf || spec.Maps["active"].ValueSize != 96 {
+			t.Fatal("peer collection layout")
+		}
+		var pid, addresses uint32
+		if err := spec.Variables["target_pid"].Get(&pid); err != nil || pid != 123 {
+			t.Fatal(err, pid)
+		}
+		if err := spec.Variables["show_addresses"].Get(&addresses); err != nil || (addresses == 1) != show {
+			t.Fatal(err, addresses)
+		}
+		checkRelocations(t, spec, spec.Types)
+	}
 }

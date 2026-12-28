@@ -90,6 +90,8 @@ sudo ./bin/efadump -i driver --pid "$PID" --duration 5s --mr-summary
 
 For a training job, [wait for a process or select multiple ranks](docs/USAGE.md#select-training-processes). Use `topology --summary` for a row per GPU and [sum the selected port counters](docs/USAGE.md#inspect-port-counters) during a repeat run.
 
+To see which local adapters a rank opens, start [`peers`](docs/USAGE.md#observe-address-handles-and-queue-pairs) before EFA initialization. Try `efadump peers --demo` offline. Use `efadump counters --all-efa --directions --gb-per-sec` for traffic on each port.
+
 For NCCL registration checks, use [`-i both --ofi-ops mr`](docs/USAGE.md#limit-ofi-overhead) with matching [provider symbols](docs/USAGE.md#check-provider-symbols). In [one two-node all-reduce test](docs/VALIDATION.md#062-preview), this selected six of 41 functions per rank and dropped no events. Tracing all OFI operations reduced bus bandwidth by 40% in that run.
 
 Captures contain host event metadata. They exclude raw SRD packets, application payloads, virtual addresses and RDMA keys.

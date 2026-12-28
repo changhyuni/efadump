@@ -9,12 +9,17 @@ FI_LIBS ?= $(shell pkg-config --libs libfabric)
 .PHONY: all test smoke test-examples clean check-format
 all: bin/efadump
 
-internal/trace/trace.o: bpf/trace.bpf.c bpf/metadata.h
+# The verifier matrix rebuilds trace.o with each compiler. Rebuild peers
+# alongside it, while keeping the two probe collections independent.
+internal/trace/trace.o: bpf/trace.bpf.c bpf/metadata.h | internal/trace/peers.o
 	$(CLANG) $(BPF_FLAGS) $(BPF_INCLUDES) -fdebug-prefix-map=$(CURDIR)=. -c $< -o $@
+
+internal/trace/peers.o: bpf/peers.bpf.c
+	$(CLANG) $(BPF_FLAGS) -mcpu=v3 $(BPF_INCLUDES) -fdebug-prefix-map=$(CURDIR)=. -c $< -o $@
 
 # A module install embeds the checked-in probe. Source builds test fresh C.
 ifeq ($(shell $(GO) env GOOS GOARCH | paste -sd/ -),linux/amd64)
-EMBEDDED := internal/trace/trace.o
+EMBEDDED := internal/trace/trace.o internal/trace/peers.o
 PROBE_TAG := -tags=efadump_local
 endif
 
@@ -22,6 +27,7 @@ endif
 LLVM_STRIP ?= llvm-strip
 update-bpf: internal/trace/trace.o
 	$(LLVM_STRIP) -g -o internal/trace/trace_bpfel.o $<
+	$(LLVM_STRIP) -g -o internal/trace/peers_bpfel.o internal/trace/peers.o
 GO_SOURCES := $(shell find cmd internal examples/kubernetes -name '*.go' ! -name '*_test.go')
 
 bin/efadump: $(EMBEDDED) $(GO_SOURCES) examples/kubernetes/placement.py go.mod go.sum Makefile | bin
@@ -37,6 +43,8 @@ test: $(EMBEDDED) | bin
 	bin/metadata-test
 	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -Wno-attributes tests/handlers.c -o bin/handlers-test
 	bin/handlers-test
+	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -Wno-attributes tests/peers.c -o bin/peers-test
+	bin/peers-test
 
 bin/loopback: tests/loopback.c | bin
 	$(CC) -O2 -Wall -Wextra $(FI_CFLAGS) $< $(FI_LIBS) -o $@
@@ -52,7 +60,7 @@ smoke: bin/efadump bin/loopback bin/mr-workload test-examples
 	bash tests/smoke.sh
 
 clean:
-	rm -f $(EMBEDDED) bin/efadump bin/handlers-test bin/metadata-test bin/loopback bin/mr-workload
+	rm -f $(EMBEDDED) bin/efadump bin/handlers-test bin/peers-test bin/metadata-test bin/loopback bin/mr-workload
 
 .PHONY: example test-wireshark
 example: bin/efadump

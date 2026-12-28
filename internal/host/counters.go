@@ -40,7 +40,18 @@ func counterNames(scope string) []string {
 	return portMetrics
 }
 
+// Use measured port totals directly. Operation counters can overlap those
+// totals. Keep the hardware names and units in JSON, including for drops.
+var directionColumns = []struct{ name, label string }{
+	{"tx_bytes", "tx"}, {"rx_bytes", "rx"},
+	{"send_bytes", "send"}, {"recv_bytes", "recv"},
+	{"rdma_write_bytes", "write"}, {"rdma_write_recv_bytes", "write_rx"},
+	{"rdma_read_resp_bytes", "read_resp_tx"}, {"rdma_read_bytes", "read_rx"},
+	{"rx_drops", "rx_drops"},
+}
+
 type counterConfig struct {
+	directions bool
 	counterView
 	devices       []string
 	scope         string
@@ -50,6 +61,7 @@ type counterConfig struct {
 }
 
 func (c *counterConfig) flags(f *flag.FlagSet) {
+	f.BoolVar(&c.directions, "directions", false, "show port TX/RX, send, receive, RDMA bytes and RX drops")
 	f.BoolVar(&c.sum, "sum", false, "print one complete total per scope and sweep")
 	f.BoolVar(&c.nonzero, "nonzero", false, "omit zero deltas")
 	f.BoolVar(&c.rate, "gb-per-sec", false, "show decimal GB/s for byte counters")
@@ -112,6 +124,7 @@ func delta(prev, now map[string]uint64, names []string) (map[string]uint64, []st
 }
 
 type counterRow struct {
+	directions  bool
 	At          time.Time          `json:"time"`
 	Scope       string             `json:"scope"`
 	Device      string             `json:"device"`
@@ -190,11 +203,20 @@ func (r counterRow) write(dst io.Writer, asJSON bool) error {
 	if r.MayBeCached && r.LifespanMS != nil {
 		line += fmt.Sprintf(" may_be_cached=true lifespan_ms=%d", *r.LifespanMS)
 	}
-	for _, m := range counterNames(r.Scope) {
+	field := func(m, label string) {
 		if v, ok := r.GBPerSec[m]; ok {
-			line += fmt.Sprintf(" %s=%.3fGB/s", m, v)
+			line += fmt.Sprintf(" %s=%.3fGB/s", label, v)
 		} else if n, ok := r.Delta[m]; ok {
-			line += fmt.Sprintf(" %s=+%d", m, n)
+			line += fmt.Sprintf(" %s=+%d", label, n)
+		}
+	}
+	if r.directions {
+		for _, col := range directionColumns {
+			field(col.name, col.label)
+		}
+	} else {
+		for _, m := range counterNames(r.Scope) {
+			field(m, m)
 		}
 	}
 	if len(r.Reset) > 0 {
@@ -255,6 +277,14 @@ func sampleCounters(ctx context.Context, root string, c counterConfig, dst io.Wr
 	if c.allEFA == (len(c.devices) > 0) || c.port <= 0 || c.samples <= 0 || c.interval <= 0 {
 		return errors.New("select --device or --all-efa and positive port, samples and interval")
 	}
+	if c.directions {
+		if c.scope != "port" || len(c.fields) != 0 {
+			return errors.New("--directions requires port scope and cannot be combined with --fields")
+		}
+		for _, col := range directionColumns {
+			c.fields = append(c.fields, col.name)
+		}
+	}
 	if err := c.validate(c.scope); err != nil {
 		return err
 	}
@@ -308,6 +338,7 @@ func sampleCounters(ctx context.Context, root string, c counterConfig, dst io.Wr
 			return err
 		}
 		for _, row := range rows {
+			row.directions = c.directions
 			if err := row.write(dst, asJSON); err != nil {
 				return err
 			}

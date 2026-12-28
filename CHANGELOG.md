@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Observe EFA address handle and local queue pair lifetimes with `peers`. Use `--show-addresses` to include GIDs and local QP numbers. An optional EC2 interface snapshot can identify the peer.
+- Use `counters --directions` for port TX and RX totals, operation byte counts and receive drops.
+
 ## 0.6.2 - Preview
 
 - Resolve matching build-ID debug files in the target process's filesystem when the tracer lacks them. Report `symbol_source` in `doctor` and live OFI diagnostics.

@@ -13,6 +13,7 @@ import (
 	"github.com/changhyuni/efadump/internal/host"
 	"github.com/changhyuni/efadump/internal/nccl"
 	"github.com/changhyuni/efadump/internal/placement"
+	"github.com/changhyuni/efadump/internal/trace"
 	"github.com/changhyuni/efadump/internal/version"
 )
 
@@ -34,9 +35,11 @@ const usage = "efadump v" + version.Current + " | EFA event metadata, UTC\n" + `
   efadump doctor [--pid HOST_PID] [--lib FILE] [--symbols DEBUG_FILE]
                  [--expect-fabric efa|efa-direct] [--json]
   efadump doctor --nccl-plugin FILE [--json]  (run inside the workload image)
+  efadump peers (--pid HOST_PID ... | --comm NAME [--wait] | --demo)
+                 [--duration 10s] [--show-addresses [--interfaces FILE]] [--json]
   efadump counters (--device DEVICE ... | --all-efa) [--scope port|device|both]
                    [--port 1] [--interval 1s] [--samples 10] [--json]
-                   [--sum] [--fields NAMES] [--nonzero] [--gb-per-sec]
+                   [--sum] [--fields NAMES | --directions] [--nonzero] [--gb-per-sec]
 
 Select:
   --comm NAME           exact task name, use --wait [--wait-timeout 30s] for startup
@@ -86,7 +89,7 @@ Examples:
 
 Live tracing requires Linux x86-64. Replay and explain also support macOS.
 Only efadump Upper PDU captures are supported. Filters examine event fields.
-No network payload, raw addresses or RDMA keys are captured.
+Captures exclude payloads, memory addresses and RDMA keys. Peer addresses require --show-addresses.
 `
 
 func run(ctx context.Context, args []string, in io.Reader, dst, log io.Writer) error {
@@ -126,6 +129,8 @@ func run(ctx context.Context, args []string, in io.Reader, dst, log io.Writer) e
 		return err
 	case "doctor":
 		return doctor(args[1:], dst, log)
+	case "peers":
+		return trace.Peers(ctx, args[1:], dst, log)
 	case "counters":
 		return host.Counters(ctx, args[1:], dst, log)
 	}
