@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"slices"
 	"strings"
 	"time"
 
@@ -203,9 +202,6 @@ func liveOne(ctx context.Context, t Target, duration time.Duration, emit func(Ev
 		fmt.Fprintf(log, "OFI pid=%d symbol_source=%s\n", t.PID, inspection.source)
 		if len(ps) == 0 && available != 0 {
 			return fmt.Errorf("no OFI symbols for selected operations %s, check doctor and --symbols", strings.Join(t.ofiOps, ","))
-		}
-		if len(ps) > 0 && slices.ContainsFunc(ps, func(p probe) bool { return p.cookie&255 != opMR }) {
-			fmt.Fprintf(log, "warning: pid=%d OFI data probes can slow the workload and drop events. Use --ofi-ops mr for registration tracing.\n", t.PID)
 		}
 		if len(ps) > 0 && len(ps) < available {
 			fmt.Fprintf(log, "OFI pid=%d selected=%d available=%d operations=%s\n", t.PID, len(ps), available, strings.Join(t.ofiOps, ","))

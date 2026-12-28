@@ -294,6 +294,22 @@ func runTargets(ctx context.Context, targets []Target, d time.Duration, emit fun
 	return first
 }
 
+// Warn once per capture, after operation filters but before waiting for ranks.
+// An unset operation list selects all supported OFI probes.
+func (t Target) warnOFI(log io.Writer) {
+	if t.Layer != "ofi" && t.Layer != "both" {
+		return
+	}
+	if len(t.ofiOps) == 1 && t.ofiOps[0] == opNames[opMR] {
+		return
+	}
+	scope := "OFI data probes"
+	if len(t.ofiOps) == 0 || len(t.ofiOps) == len(opNames[opMR:]) {
+		scope = "full OFI tracing"
+	}
+	fmt.Fprintf(log, "warning: %s can reduce workload throughput and drop trace events. Use --ofi-ops mr for registrations only.\n", scope)
+}
+
 // Live selects once. A replacement process is never enrolled automatically.
 func Live(ctx context.Context, t Target, d time.Duration, emit func(Event) error, log io.Writer) error {
 	// Wireshark supplies a single explicit PID.
@@ -303,6 +319,7 @@ func Live(ctx context.Context, t Target, d time.Duration, emit func(Event) error
 	if err := t.ValidateSelection(); err != nil {
 		return err
 	}
+	t.warnOFI(log)
 	targets, err := t.selectTargets(ctx, "/proc")
 	if err != nil {
 		return err
