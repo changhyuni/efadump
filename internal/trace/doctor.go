@@ -3,7 +3,6 @@ package trace
 
 import (
 	"bufio"
-	"debug/elf"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -30,6 +29,7 @@ type doctorReport struct {
 	DriverSymbols map[string]bool           `json:"driver_symbols"`
 	ProviderState string                    `json:"provider_state"`
 	MatchedProbes int                       `json:"matched_probes"`
+	SymbolSource  string                    `json:"symbol_source,omitempty"`
 	Families      map[string]*probeCoverage `json:"families,omitempty"`
 	ExpectFabric  string                    `json:"expect_fabric,omitempty"`
 }
@@ -174,23 +174,22 @@ func Doctor(t Target, expect string, asJSON bool, out io.Writer) error {
 		}
 	}
 	if image.path != "" {
-		ps, err := probeList(image.path, t.Symbols)
+		inspection, err := image.inspect(t.Symbols)
 		if err != nil {
 			return err
 		}
+		ps := inspection.probes
 		r.ProviderState = "inspected"
+		r.SymbolSource = inspection.source
 		r.MatchedProbes = len(ps)
 		r.Families = symbolCoverage(ps)
-		fmt.Fprintf(text, "OFI image=%q matched_probes=%d\n", image.name, len(ps))
+		fmt.Fprintf(text, "OFI image=%q matched_probes=%d symbol_source=%s\n", image.name, len(ps), inspection.source)
 		reportMRProbes(text, ps)
 		if len(ps) == 0 {
-			if f, err := elf.Open(image.path); err == nil {
-				if id := buildID(f); len(id) > 0 && len(id) <= 64 {
-					fmt.Fprintf(text, "GNU build ID=%x\n", id)
-				}
-				f.Close()
+			if id := inspection.id; len(id) > 0 && len(id) <= 64 {
+				fmt.Fprintf(text, "GNU build ID=%x\n", id)
 			}
-			fmt.Fprintln(text, "No supported function symbols. Check /usr/lib/debug/.build-id, supply matching --symbols debuginfo or restart with FI_HOOK=trace.")
+			fmt.Fprintln(text, "No supported function symbols. Check access to /usr/lib/debug/.build-id in the tracer and target, supply matching --symbols debuginfo or restart with FI_HOOK=trace.")
 		}
 		for _, p := range ps {
 			fmt.Fprintln(text, " ", p.name)

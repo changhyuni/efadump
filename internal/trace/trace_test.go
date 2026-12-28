@@ -6,6 +6,7 @@ package trace
 import (
 	"bytes"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -38,14 +39,16 @@ func TestELFAndMaps(t *testing.T) {
 			t.Fatalf("%v %s", err, buf)
 		}
 	}
-	if ps, err := probeList(so, ""); err != nil || len(ps) != 0 {
-		t.Fatal(ps, err)
+	offline := providerImage{path: so}
+	if got, err := offline.inspect(""); err != nil || len(got.probes) != 0 || got.source != "dynamic" {
+		t.Fatal(got, err)
 	}
-	ps, err := probeList(so, debug)
+	manual, err := offline.inspect(debug)
+	ps := manual.probes
 	if err != nil || len(ps) != 1 || ps[0].cookie != opWrite|message || ps[0].offset == 0 {
 		t.Fatal(ps, err)
 	}
-	if _, err := probeList(so, "/bin/sh"); err == nil {
+	if _, err := offline.inspect("/bin/sh"); err == nil {
 		t.Error("accepted mismatched build ID")
 	}
 	f, err := os.Open(so)
@@ -63,8 +66,25 @@ func TestELFAndMaps(t *testing.T) {
 	}
 	pinned := fmt.Sprintf("/proc/self/fd/%d", f.Fd())
 	image, err := mappedLibrary(os.Getpid(), pinned)
-	if err != nil || image.path != pinned || image.name != so {
+	if err != nil || image.path != pinned || image.name != so || image.targetRoot != fmt.Sprintf("/proc/%d/root", os.Getpid()) {
 		t.Fatal(image, err)
+	}
+	// A PID lookup must preserve the root during both discovery and pinning.
+	discovered, err := mappedLibrary(os.Getpid(), "")
+	if err != nil || discovered.targetRoot != image.targetRoot || discovered.path != filepath.Join(image.targetRoot, so) {
+		t.Fatal(discovered, err)
+	}
+	t.Run("target debug tree", func(t *testing.T) {
+		checkTargetDebug(t, image, debug, ps[0])
+	})
+	var report bytes.Buffer
+	if err := Doctor(Target{PID: os.Getpid(), Lib: so, Symbols: debug}, "", true, &report); err != nil {
+		t.Fatal(err)
+	}
+	var r doctorReport
+	if err := json.Unmarshal(report.Bytes(), &r); err != nil || r.SymbolSource != "explicit" || r.MatchedProbes != 1 ||
+		strings.Contains(report.String(), d) || strings.Contains(report.String(), "/proc/") {
+		t.Fatal(err, report.String())
 	}
 	var log bytes.Buffer
 	logProvider(&log, os.Getpid(), image, ps)
@@ -76,6 +96,75 @@ func TestELFAndMaps(t *testing.T) {
 	}
 	if err = checkPID(os.Getpid()); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func checkTargetDebug(t *testing.T, image providerImage, debug string, want probe) {
+	t.Helper()
+	root := t.TempDir()
+	image.targetRoot = root
+	initial, err := image.inspect("")
+	if err != nil || len(initial.probes) != 0 || initial.source != "dynamic" || len(initial.id) == 0 {
+		t.Fatal(initial, err)
+	}
+	path := filepath.Join(root, debugRoot, debugName(initial.id))
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	// A package symlink is absolute in the workload, not the tracer.
+	data, err := os.ReadFile(debug)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "symbols.debug"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/symbols.debug", path); err != nil {
+		t.Fatal(err)
+	}
+	auto, err := image.inspect("")
+	if err != nil || auto.source != "target_debug" || len(auto.probes) != 1 || auto.probes[0] != want {
+		t.Fatalf("target lookup: %+v, %v", auto, err)
+	}
+	if _, err := image.inspect("/bin/sh"); err == nil {
+		t.Fatal("ignored an invalid explicit override")
+	}
+	// A symlink into the tracer's own filesystem must not supply symbols.
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(debug, path); err != nil {
+		t.Fatal(err)
+	}
+	escaped, err := image.inspect("")
+	if err != nil || escaped.source != "dynamic" || len(escaped.probes) != 0 {
+		t.Fatal(escaped, err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	wrong, err := os.ReadFile("/bin/sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, wrong, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := image.inspect(""); err == nil || !strings.Contains(err.Error(), "mismatched GNU build IDs") {
+		t.Fatal("accepted mismatched target symbols", err)
+	}
+	explicit, err := image.inspect(debug)
+	if err != nil || explicit.source != "explicit" || len(explicit.probes) != 1 || explicit.probes[0] != want {
+		t.Fatal(explicit, err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := unix.Mkfifo(path, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := image.inspect(""); err == nil || !strings.Contains(err.Error(), "not regular") {
+		t.Fatal("accepted non-regular target symbols", err)
 	}
 }
 
@@ -241,7 +330,8 @@ func TestMRProbeFamilies(t *testing.T) {
 			}
 			check := func(symbols string) {
 				t.Helper()
-				ps, err := probeList(so, symbols)
+				info, err := (providerImage{path: so}).inspect(symbols)
+				ps := info.probes
 				if err != nil || len(ps) != len(want) {
 					t.Fatal(ps, err)
 				}
