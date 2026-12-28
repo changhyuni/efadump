@@ -40,7 +40,7 @@ func TestDoctorReferenceFamilies(t *testing.T) {
 				}
 				var r doctorReport
 				if err := json.Unmarshal(out.Bytes(), &r); err != nil || strings.Contains(out.String(), "private") ||
-					r.ProviderState != "inspected" || r.MatchedProbes != tc.count || r.ExpectFabric != fabric || len(r.Families) != 4 {
+					r.ProviderState != "inspected" || r.SymbolSource != "image" || r.MatchedProbes != tc.count || r.ExpectFabric != fabric || len(r.Families) != 4 {
 					t.Fatal(err, out.String())
 				}
 				for name, expected := range map[string]int{"base": 17, "proto": 24, "rdm": 24, "cache": 3} {

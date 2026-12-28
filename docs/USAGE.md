@@ -15,6 +15,8 @@ efadump -i demo --count 'write and retry'
 
 Expect `1`. The executable is installed in `GOBIN` or the default Go bin directory. Replace `./bin/efadump` below with its installed path. On a Mac, run `make` in a checkout for a local offline CLI. The optional Linux extcap installer is separate.
 
+`efadump --version` reports the source version. For a build installed at a specific commit, use `go version -m "$(command -v efadump)"` to check the module version and record the revision with your results.
+
 **From source.** Install Go 1.23 or later. On Debian or Ubuntu, run the following from the repository root.
 
 ```bash
@@ -28,7 +30,7 @@ The last step installs `efadump` and its [manual](efadump.1) for the current use
 **From a release archive.** Download the archive and `SHA256SUMS` from the same release. Verify the checksum before extracting the archive.
 
 ```bash
-name=efadump_0.6.1_linux_amd64
+name=efadump_0.6.2_linux_amd64
 grep -F "  $name.tar.gz" SHA256SUMS | sha256sum -c -
 tar -xzf "$name.tar.gz"
 cd "$name"
@@ -152,7 +154,11 @@ On attachment, `OFI image=` shows the library path from the target process's map
 
 `--ofi-ops` takes a comma-separated list of `mr`, `write`, `read`, `send`, `recv`, `tsend` and `trecv`. It limits OFI attachment only. An operation or source filter can narrow the set further. For example, `-i both --pid 12345 'mr'` avoids data probes. The full filter still runs on returned events. Predicates that need runtime data such as bytes or return codes cannot eliminate probes on their own.
 
-Unfiltered `-i both` and `-i ofi` still trace all supported operations. On a busy job this can reduce throughput, fill the ring and grow the capture rapidly. Compare the selected and available function counts on stderr. Check loss and use a short window for data operations. A quiet driver trace can also indicate that libfabric was absent at attachment. Check the final NCCL network and library load time.
+Unfiltered `-i both` and `-i ofi` request every supported OFI operation. If the selection includes data operations, the CLI warns once on stderr before waiting for ranks. `--mr-summary` only adds a report. Pair it with `--ofi-ops mr` to avoid data probes.
+
+In [one eight-rank capture](VALIDATION.md#062-preview), full tracing reduced bus bandwidth by 40% and lost about 72% of trace events. Start with one rank and a short window when you need data operations. Compare the selected and available function counts and check each rank's ring drops before interpreting the capture. Increasing `-B` gives the reader more room for bursts while the workload still pays for every probe invocation.
+
+A quiet driver trace can also indicate that libfabric was absent at attachment. Check the final NCCL network and library load time.
 
 ### Check provider symbols
 
@@ -181,7 +187,17 @@ By default, missing functions are advisory. With `--expect-fabric`, the command 
 
 The optional `cache` family covers three MR functions. These reference sets describe [two tested builds](VALIDATION.md#provider-symbol-coverage). Other versions, inlining or stripping can change visibility. For a stripped image, add `--symbols "$DEBUG_FILE"` with a matching GNU build ID or try a separate trace hook run. Check the active fabric, successful attachment and observed returns separately.
 
-For a stripped provider, `doctor` prints a GNU build ID in text mode when available. efadump checks `/usr/lib/debug/.build-id/xx/rest.debug` locally, validates the ID against the mapped image and gives an explicit `--symbols` file precedence. It never downloads debug data. If your organization runs an approved debuginfod service, use `debuginfod-find debuginfo BUILD_ID` separately and pass the returned file to `--symbols`. A zero symbol count means missing coverage. Try the [Kubernetes hook procedure](https://github.com/changhyuni/efadump/tree/main/examples/kubernetes#trace-a-stripped-provider).
+Both `doctor` and live OFI tracing report `symbol_source`. The JSON field is present for inspected providers. The mapped library always supplies the executable offsets.
+
+| Source | Symbol lookup |
+| --- | --- |
+| `explicit` | A file selected by `--symbols`. This takes precedence. |
+| `image` | The mapped library contains a regular symbol table. |
+| `local_debug` | A stripped library has a matching file under `/usr/lib/debug/.build-id/xx/rest.debug` in the tracer. |
+| `target_debug` | For a PID, the same lookup succeeded under `/proc/PID/root` after the tracer had no matching file. |
+| `dynamic` | Only the dynamic symbol table is available. It may lack private EFA functions. |
+
+Separate files must match the mapped library's GNU build ID. The target lookup requires access to the process root and Linux `openat2`. It resolves package symlinks inside that root. A standalone `--lib` check has no target root. If no probes match, text output shows the GNU build ID when available. efadump never downloads debug data. If your organization runs an approved debuginfod service, use `debuginfod-find debuginfo BUILD_ID` separately and pass the returned file to `--symbols`. A zero symbol count means missing coverage. Try the [Kubernetes hook procedure](https://github.com/changhyuni/efadump/tree/main/examples/kubernetes#trace-a-stripped-provider).
 
 ### Read a trace hook
 
@@ -412,7 +428,7 @@ done
 
 Both the first and last snapshots have `dra_root_coverage=complete`. This describes the PCIe root comparisons for assigned devices. Try `--expect-efa 2` on the first snapshot to simulate a shared worker.
 
-For a running Pod, check the current context and pass all three names. The embedded Python 3.9+ helper uses `kubectl get` for the Pod, its referenced ResourceClaims and node-local ResourceSlices. It checks the container identity again at the end and stops if it changed. The overall lookup timeout is two minutes. No Pod exec, log access or cluster writes are required.
+For a running Pod, use a client with Python 3.9+ and kubectl. The default efadump image includes the AWS CLI but omits kubectl. Check the current context and pass all three names. The embedded Python 3.9+ helper uses `kubectl get` for the Pod, its referenced ResourceClaims and node-local ResourceSlices. It checks the container identity again at the end and stops if it changed. The overall lookup timeout is two minutes. No Pod exec, log access or cluster writes are required.
 
 ```bash
 kubectl config current-context
@@ -427,7 +443,7 @@ Without the three names the command reads one `efadump/placement/1` snapshot up 
 - `allocated_net` counts unique `dra.net` assignments referenced by the selected container. This is an upper bound on EFAs from those claims. `recognized_efa` requires the EFA product name. Missing or incomplete inventory can leave node counts unknown.
 - If `published_efa` meets the target but assignments fall short, inspect claim requests, DeviceClass selectors and sharing policy. If the published count is low, run `efadump devices` on the same worker and review DRANET discovery filters.
 - `unknown_efa4` counts node entries with the Amazon vendor, an unknown product name, subsystem `efa4` and RDMA enabled. A discovery filter can remove these entries before publication. A zero count cannot rule that out. Compare the driver image with the [PCI ID update](https://github.com/kubernetes-sigs/dranet/pull/443) and verify refreshed slices and a new test allocation before rolling out a change.
-- With the EFA device plugin, `efa_request_shortfall` means the request falls below the target. If the request meets the target, the helper tries to read the assigned Node. `efa_node_capacity_sufficient` and `efa_node_capacity_shortfall` compare the request with `node_allocatable_efa`. This is advertised capacity. Free devices, assignment and process visibility remain unknown. Without usable Node data the result stays `request_only`. `mixed_evidence` keeps plugin and DRA counts separate. `insufficient_evidence` means the snapshot contains no usable EFA assignment or request.
+- With the EFA device plugin, `recognized_efa=0` and `allocated_net=unknown` can appear on a working job. These fields describe DRA evidence. Check `efadump devices` in the workload container and confirm transport selection in application logs. A result of `efa_request_shortfall` means the request falls below the target. If the request meets the target, the helper tries to read the assigned Node. `efa_node_capacity_sufficient` and `efa_node_capacity_shortfall` compare the request with `node_allocatable_efa`. This is advertised capacity. Free devices, assignment and process visibility remain unknown. Without usable Node data the result stays `request_only`. `mixed_evidence` keeps plugin and DRA counts separate. `insufficient_evidence` means the snapshot contains no usable EFA assignment or request.
 
 The inspector supports explicit DRA claims and node-local `resource.k8s.io/v1` slices. Check other drivers, implicit claims and process access separately. Recheck after rescheduling. See [EFA device management on EKS](https://docs.aws.amazon.com/eks/latest/userguide/device-management-efa.html).
 
@@ -448,7 +464,7 @@ demo=examples/efa-connect
 
 #### Check two EC2 workers
 
-For live lookups, the `ghcr.io/changhyuni/efadump:v0.6.1` image includes [AWS CLI v2](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-docker.html). Standalone binaries require `aws` on `PATH`. The v0.6.0 image and the `minimal` build target support offline snapshots. Check the packaged client with `docker run --rm --network=none --entrypoint aws ghcr.io/changhyuni/efadump:v0.6.1 --version`.
+For live lookups, the `ghcr.io/changhyuni/efadump:v0.6.2` image includes [AWS CLI v2](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-docker.html). Standalone binaries require `aws` on `PATH`. The v0.6.0 image and the `minimal` build target support offline snapshots. Check the packaged client with `docker run --rm --network=none --entrypoint aws ghcr.io/changhyuni/efadump:v0.6.2 --version`.
 
 Use a trusted AWS profile or workload role and set the region. Run as an ordinary user. For EKS, verify the current context and choose two running Pods from the failed job on different nodes. Replace the names below. Skip the Kubernetes lookups if you already know the two EC2 instance IDs.
 
@@ -719,7 +735,9 @@ Open [efadump-demo.pcapng](../examples/efadump-demo.pcapng) or stream events as 
 
 Read request size in **Info** or the JSON `bytes` field. **Length** measures the encoded event. With Lua, right-click `efadump.bytes` and select **Apply as Column**. The demo has no CQ errors. On a capture with errors, the Lua filter derives each label from the event even if an older file has no descriptive frame comment.
 
-On Linux, run `bash scripts/install-wireshark.sh` as your desktop user and restart Wireshark. Choose **Demo events** or configure **Live EFA events** with a host PID, layer and duration. The installer grants no extra privileges. Remove an old version with `bash scripts/install-wireshark.sh uninstall` from its original directory before upgrading.
+On Linux, run `bash scripts/install-wireshark.sh` as your desktop user and restart Wireshark. Choose **Demo events** or configure **Live EFA events** with a host PID, layer and duration. Under **Trace layer**, the default is **Driver registrations**. Choose **Driver and OFI registrations only** for the equivalent of `-i both --ofi-ops mr`. The two **high overhead** choices include data probes. A Wireshark display filter runs after capture and cannot reduce probe overhead.
+
+The installer grants no extra privileges. Remove an old version with `bash scripts/install-wireshark.sh uninstall` from its original directory before upgrading.
 
 For Lua alone, copy [efadump.lua](../wireshark/efadump.lua) to the personal Lua plugins folder shown in **About Wireshark > Folders**. On Linux, `WS_PLUGIN_DIR` and `WS_EXTCAP_DIR` override the installer paths.
 

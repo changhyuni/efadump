@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"slices"
 	"strings"
 	"time"
 
@@ -194,23 +193,21 @@ func liveOne(ctx context.Context, t Target, duration time.Duration, emit func(Ev
 		if err != nil {
 			return err
 		}
-		ps, err = probeList(image.path, t.Symbols)
+		inspection, err := image.inspect(t.Symbols)
 		if err != nil {
 			return err
 		}
-		available := len(ps)
-		ps = t.selectProbes(ps)
+		available := len(inspection.probes)
+		ps = t.selectProbes(inspection.probes)
+		fmt.Fprintf(log, "OFI pid=%d symbol_source=%s\n", t.PID, inspection.source)
 		if len(ps) == 0 && available != 0 {
 			return fmt.Errorf("no OFI symbols for selected operations %s, check doctor and --symbols", strings.Join(t.ofiOps, ","))
-		}
-		if len(ps) > 0 && slices.ContainsFunc(ps, func(p probe) bool { return p.cookie&255 != opMR }) {
-			fmt.Fprintf(log, "warning: pid=%d OFI data probes can slow the workload and drop events. Use --ofi-ops mr for registration tracing.\n", t.PID)
 		}
 		if len(ps) > 0 && len(ps) < available {
 			fmt.Fprintf(log, "OFI pid=%d selected=%d available=%d operations=%s\n", t.PID, len(ps), available, strings.Join(t.ofiOps, ","))
 		}
 		if len(ps) == 0 {
-			return errors.New("no supported EFA symbols in mapped image, use matching --symbols debuginfo or hook")
+			return errors.New("no supported EFA symbols in mapped image, check tracer and target build-ID files with doctor --pid, supply matching --symbols debuginfo or use the trace hook")
 		}
 	}
 	if _, err := os.Stat("/sys/kernel/btf/vmlinux"); err != nil {

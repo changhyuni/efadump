@@ -4,11 +4,32 @@
 
 ## Test results
 
+### 0.6.2 preview
+
+A field test used [commit `2ee7eae029fb`](https://github.com/changhyuni/efadump/commit/2ee7eae029fba0745148665a958ced8d7239ea1c) built for Linux amd64 in the v0.6.1 tracer image. Only the binary changed. The workload ran in a separate container on each of two EFA workers with eight H200 GPUs each. `--pod-uid` selected the eight local ranks on one worker. These measurements cover the symbol lookup fix, before the warning and Wireshark selector changes.
+
+On the same rank, `doctor` went from 0 matched probes with v0.6.1 to 41 with `symbol_source=target_debug`. All 17 reference symbols matched. Every traced rank selected six of 41 functions for MR capture and all 41 for full OFI capture.
+
+| NCCL all-reduce, 16 GiB | Bus bandwidth (GB/s) | Change from baseline |
+| --- | ---: | ---: |
+| No tracing | 488.22 | Baseline |
+| `-i driver` | 488.07 | -0.03% |
+| `-i both --ofi-ops mr` | 487.70 | -0.11% |
+| `-i both`, all OFI operations | 291.25 | -40.34% |
+
+The MR capture paired all 2,140 driver registrations with releases. Every rank reported zero ring drops. The full capture recorded 2.43 million events and dropped about 6.2 million at the rings. That is about 72% of recorded plus dropped trace events. This ratio measures capture loss. Network packet loss requires separate evidence.
+
+The field test also confirmed the missing `kubectl` diagnostic in the tracer image and the explanation of DRA device counts on macOS. Results are specific to this workload. Use the [two-container check](https://github.com/changhyuni/efadump/tree/main/examples/kubernetes#trace-a-stripped-provider) and repeat the baseline on your own hosts.
+
+A separate Linux test mapped a stripped `libfabric.so.1.27.0` with its build-ID file visible only in the target mount namespace. Eight local processes each returned 41 matches and selected six functions with `--ofi-ops mr`. This test stopped before attachment because the local kernel lacked BTF.
+
 ### 0.6.1 preview
 
 Regression tests exercise containerd cgroup components, mismatched Pod UIDs and unavailable cgroup paths. A local mapped shared object checks that OFI reports its pathname while the tracer holds a file descriptor. Stub Kubernetes responses cover Pod completion during inspection and individual container states.
 
-AWS CLI v2.44.7 from the pinned Linux x86-64 image was tested against a loopback EC2 endpoint with synthetic credentials. The test checked both describe requests and both interface types. With `--require-self-rules`, missing self rules returned status 1 and complete rules returned 0. Live EC2, EFA and Kubernetes checks remain open.
+AWS CLI v2.44.7 from the pinned Linux x86-64 image was tested against a loopback EC2 endpoint with synthetic credentials. The test checked both describe requests and both interface types. With `--require-self-rules`, missing self rules returned status 1 and complete rules returned 0. A subsequent field test used two GPU workers. Pod UID selection found eight local ranks. All observed driver MR registrations paired with releases, with zero reported drops. The test also confirmed selection diagnostics, the mapped library pathname, completed Pod handling on macOS arm64 and a live EC2 security group lookup from the default image.
+
+The default image found no OFI symbols for a stripped provider. The same binary found 41 probes in the workload image and captured OFI and driver events there. These results cover different container environments. The reported `both` run used `--ofi-ops mr`. It does not measure the cost of tracing all data operations.
 
 ### 0.6.0 preview
 

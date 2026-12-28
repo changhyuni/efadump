@@ -24,12 +24,28 @@ import (
 const extcapConfig = `arg {number=0}{call=--pid}{display=Host process ID}{type=unsigned}{required=true}{save=false}{tooltip=One workload you administer}
 arg {number=1}{call=--layer}{display=Trace layer}{type=selector}
 value {arg=1}{value=driver}{display=Driver registrations}{default=true}
-value {arg=1}{value=ofi}{display=OFI provider calls}
-value {arg=1}{value=both}{display=Driver and OFI}
+value {arg=1}{value=ofi-mr}{display=OFI registrations only}
+value {arg=1}{value=both-mr}{display=Driver and OFI registrations only}
+value {arg=1}{value=ofi}{display=All OFI calls (high overhead)}
+value {arg=1}{value=both}{display=Driver and all OFI calls (high overhead)}
 arg {number=2}{call=--seconds}{display=Capture duration in seconds}{type=unsigned}{range=1,3600}{default=10}
 arg {number=3}{call=--errors}{display=Only errors and retries}{type=boolflag}
 arg {number=4}{call=--min-bytes}{display=Minimum request size in bytes}{type=unsigned}{default=0}
 `
+
+// Wireshark treats stderr as a capture failure. Show overhead in the
+// selector and apply the same attachment limits as the CLI.
+func selectExtcapLayer(t *trace.Target) error {
+	switch t.Layer {
+	case "driver", "ofi", "both":
+		return nil
+	case "ofi-mr", "both-mr":
+		t.Layer = strings.TrimSuffix(t.Layer, "-mr")
+		return t.SelectOFI("mr", nil)
+	default:
+		return errors.New("choose a supported extcap trace layer")
+	}
+}
 
 func openFIFO(ctx context.Context, path string) (*os.File, error) {
 	st, err := os.Lstat(path)
@@ -79,7 +95,7 @@ func extcap(ctx context.Context, args []string, dst, log io.Writer) error {
 	fifo := fs.String("fifo", "", "Wireshark named pipe")
 	var t trace.Target
 	fs.IntVar(&t.PID, "pid", 0, "host PID")
-	fs.StringVar(&t.Layer, "layer", "driver", "driver, ofi, both")
+	fs.StringVar(&t.Layer, "layer", "driver", "driver, ofi-mr, both-mr, ofi, both")
 	seconds := fs.Int("seconds", 10, "capture time")
 	o := &output{}
 	fs.BoolVar(&o.errorsOnly, "errors", false, "only errors and retries")
@@ -117,8 +133,13 @@ func extcap(ctx context.Context, args []string, dst, log io.Writer) error {
 	if strings.TrimSpace(*filter) != "" {
 		return errors.New("use Wireshark display filters, capture expressions are unsupported")
 	}
-	if *name == "efadump-live" && (*seconds < 1 || *seconds > 3600 || t.PID < 1 || t.PID > 1<<31-1) {
-		return errors.New("live capture requires a valid host PID and 1-3600 seconds")
+	if *name == "efadump-live" {
+		if *seconds < 1 || *seconds > 3600 || t.PID < 1 || t.PID > 1<<31-1 {
+			return errors.New("live capture requires a valid host PID and 1-3600 seconds")
+		}
+		if err := selectExtcapLayer(&t); err != nil {
+			return err
+		}
 	}
 	f, err := openFIFO(ctx, *fifo)
 	if err != nil {

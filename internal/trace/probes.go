@@ -25,6 +25,8 @@ const maxTargets = 16
 // reported by the kernel, even when path is a pinned /proc/self/fd handle.
 type providerImage struct {
 	path, name string
+	// Preserve the target mount namespace even after pinning path by fd.
+	targetRoot string
 }
 
 // Target selects a fixed set of host processes and the requested probe layers.
@@ -243,14 +245,23 @@ func buildID(f *elf.File) []byte {
 	return b[16 : 16+n]
 }
 
-// Search the system debug tree only. Never contact a symbol server or
-// trust an adjacent DSO by filename. probeList verifies the actual build ID.
-func debugFile(root string, id []byte) (string, error) {
+const debugRoot = "/usr/lib/debug"
+
+func debugName(id []byte) string {
 	if len(id) < 2 || len(id) > 64 {
-		return "", nil
+		return ""
 	}
 	name := fmt.Sprintf("%x", id)
-	path := filepath.Join(root, ".build-id", name[:2], name[2:]+".debug")
+	return filepath.Join(".build-id", name[:2], name[2:]+".debug")
+}
+
+// Only look up a specific build ID. Never guess by basename or fetch symbols.
+func debugFile(root string, id []byte) (string, error) {
+	name := debugName(id)
+	if name == "" {
+		return "", nil
+	}
+	path := filepath.Join(root, name)
 	st, err := os.Stat(path)
 	if os.IsNotExist(err) {
 		return "", nil
@@ -264,32 +275,71 @@ func debugFile(root string, id []byte) (string, error) {
 	return path, nil
 }
 
-func probeList(path, symbols string) ([]probe, error) {
-	f, err := elf.Open(path)
+type providerInspection struct {
+	probes []probe
+	source string
+	id     []byte
+}
+
+// An explicit override is authoritative. For a stripped DSO prefer the
+// tracer's debug tree, then check the same build ID inside the workload.
+func (im providerImage) symbolFile(f *elf.File, id []byte, symbols string) (*elf.File, string, error) {
+	if symbols != "" {
+		sf, err := elf.Open(symbols)
+		return sf, "explicit", err
+	}
+	if f.Section(".symtab") != nil {
+		return f, "image", nil
+	}
+	path, err := debugFile(debugRoot, id)
 	if err != nil {
-		return nil, err
+		return nil, "", err
+	}
+	if path != "" {
+		sf, err := elf.Open(path)
+		return sf, "local_debug", err
+	}
+	if name := debugName(id); im.targetRoot != "" && name != "" {
+		sf, err := targetDebugFile(im.targetRoot, filepath.Join(debugRoot, name))
+		if err != nil {
+			return nil, "", fmt.Errorf("inspect target debug file (check --symbols): %w", err)
+		}
+		if sf != nil {
+			return sf, "target_debug", nil
+		}
+	}
+	return f, "dynamic", nil
+}
+
+func (im providerImage) inspect(symbols string) (providerInspection, error) {
+	var result providerInspection
+	f, err := elf.Open(im.path)
+	if err != nil {
+		return result, err
 	}
 	defer f.Close()
 	if f.Machine != elf.EM_X86_64 || f.Class != elf.ELFCLASS64 || f.Type != elf.ET_DYN || f.Data != elf.ELFDATA2LSB {
-		return nil, errors.New("expected x86-64 shared library")
+		return result, errors.New("expected x86-64 shared library")
 	}
-	sf := f
-	if symbols == "" && f.Section(".symtab") == nil {
-		symbols, err = debugFile("/usr/lib/debug", buildID(f))
-		if err != nil {
-			return nil, err
-		}
+	result.id = buildID(f)
+	sf, source, err := im.symbolFile(f, result.id, symbols)
+	if err != nil {
+		return result, err
 	}
-	if symbols != "" {
-		sf, err = elf.Open(symbols)
-		if err != nil {
-			return nil, err
-		}
+	if sf != f {
 		defer sf.Close()
-		if len(buildID(f)) == 0 || !bytes.Equal(buildID(f), buildID(sf)) {
-			return nil, errors.New("missing or mismatched GNU build IDs for --symbols")
+		if len(result.id) == 0 || !bytes.Equal(result.id, buildID(sf)) {
+			return result, fmt.Errorf("missing or mismatched GNU build IDs for %s symbols, check --symbols", source)
 		}
 	}
+	result.source = source
+	result.probes, err = providerOffsets(f, sf)
+	return result, err
+}
+
+// Resolve offsets against executable segments of the mapped DSO, even
+// when the symbol table is in a separate debug file.
+func providerOffsets(f, sf *elf.File) ([]probe, error) {
 	want := providerProbes()
 	syms, err := sf.Symbols()
 	if err != nil && !errors.Is(err, elf.ErrNoSymbols) {

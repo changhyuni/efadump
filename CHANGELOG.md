@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 0.6.2 - Preview
+
+- Resolve matching build-ID debug files in the target process's filesystem when the tracer lacks them. Report `symbol_source` in `doctor` and live OFI diagnostics.
+- Warn once before waiting for ranks when OFI data probes are selected. Unfiltered `-i ofi` and `-i both` still request all supported operations.
+- Offer registration-only choices in the Wireshark live capture selector. Label full OFI choices as high overhead.
+- Explain missing kubectl and distinguish device plugin capacity from DRA device counts in `explain placement`.
+
+For NCCL registration checks, use `-i both --ofi-ops mr`. In a [two-node field test](https://github.com/changhyuni/efadump/blob/main/docs/VALIDATION.md#062-preview) of the symbol fix at `2ee7eae029fb`, all 2,140 registrations paired with releases and the rings dropped no events. Full OFI tracing reduced bus bandwidth by 40% and dropped about 72% of trace events in that run. The new warning leaves the cost of full tracing unchanged.
+
 ## 0.6.1 - Preview
 
 - Match containerd `.slice:cri-containerd:<id>` paths with `--pod-uid`. Explain name matches outside the selected Pod and missing cgroup visibility.
@@ -9,7 +18,7 @@
 - Explain why live placement inspection stops when a Pod or container has finished.
 - Include AWS CLI v2 in the default container image for live EC2 security group checks. Use the `minimal` build target for a smaller image with offline checks.
 
-The default Linux image adds about 147 MB of compressed layers. Standalone binaries still require AWS CLI v2 on PATH for live lookups. The EC2 checks used a local test endpoint. Live EFA, Kubernetes and AWS verification of this preview remains open.
+The default Linux image adds about 147 MB of compressed layers. Standalone binaries still require AWS CLI v2 on PATH for live lookups. The initial EC2 checks used a local test endpoint. [Follow-up validation](docs/VALIDATION.md#061-preview) covers a two-worker job, a live security group lookup and the OFI symbol limitation in the default image.
 
 ## 0.6.0 - Preview
 

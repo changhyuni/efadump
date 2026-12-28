@@ -52,7 +52,22 @@ Compare an untraced baseline, `-i driver` and `-i both --ofi-ops mr` with identi
 
 ## Trace a stripped provider
 
-Prefer a matching debug file for the exact mapped image. If it is unavailable, use a short, isolated test with the trace hook. The image needs libfabric with hook support and an approved efadump binary. Run the following **inside a disposable workload container** with Bash. The example assumes that the MR test program has been built and installed there.
+In the diagnostic container, set `PID` to the host PID of a running rank that has loaded libfabric. Run the checks against the same rank before it exits.
+
+```bash
+efadump doctor --pid "$PID"
+efadump doctor --pid "$PID" --json
+```
+
+Look for `symbol_source=target_debug` if the matching build-ID file exists only in the workload image. Compare `matched_probes` with a known-good run. For a short trace, start the following command before a new registration. An idle rank can have complete symbol coverage and no new MR events.
+
+```bash
+efadump -i both --ofi-ops mr --pid "$PID" --duration 10s --mr-summary
+```
+
+If no symbols match, compare the GNU build ID in text output with the workload's debug package. For a trusted file visible to the tracer, try `efadump doctor --pid "$PID" --symbols "$DEBUG_FILE"`. An explicit file must have the same GNU build ID. See the [lookup order](../../docs/USAGE.md#check-provider-symbols).
+
+If no matching debug file is available, use a short, isolated test with the trace hook. The image needs libfabric with hook support and an approved efadump binary. Run the following **inside a disposable workload container** with Bash. The example assumes that the MR test program has been built and installed there.
 
 ```bash
 set -o pipefail

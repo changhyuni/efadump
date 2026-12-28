@@ -5,6 +5,7 @@ package trace
 
 import (
 	"context"
+	"debug/elf"
 	"errors"
 	"io"
 	"time"
@@ -15,3 +16,4 @@ var errLive = errors.New("live EFA tracing requires Linux x86-64, use -r or expl
 func Live(context.Context, Target, time.Duration, func(Event) error, io.Writer) error { return errLive }
 func checkPID(int) error                                                              { return errLive }
 func mappedLibrary(int, string) (providerImage, error)                                { return providerImage{}, errLive }
+func targetDebugFile(string, string) (*elf.File, error)                               { return nil, errLive }

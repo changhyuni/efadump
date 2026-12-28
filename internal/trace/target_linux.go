@@ -5,6 +5,7 @@ package trace
 
 import (
 	"bufio"
+	"debug/elf"
 	"errors"
 	"fmt"
 	"os"
@@ -27,6 +28,7 @@ func mappedLibrary(pid int, specified string) (providerImage, error) {
 	}
 	defer f.Close()
 	sc := bufio.NewScanner(f)
+	root := fmt.Sprintf("/proc/%d/root", pid)
 	found := map[string]providerImage{}
 	for sc.Scan() {
 		line := sc.Text()
@@ -45,7 +47,7 @@ func mappedLibrary(pid int, specified string) (providerImage, error) {
 		}
 		path := specified
 		if path == "" {
-			path = fmt.Sprintf("/proc/%d/root%s", pid, filepath.Clean(name))
+			path = filepath.Join(root, name)
 		}
 		st, err := os.Stat(path)
 		if err != nil || !st.Mode().IsRegular() {
@@ -59,7 +61,7 @@ func mappedLibrary(pid int, specified string) (providerImage, error) {
 		if raw.Ino != mustInode(fields[4]) || major != unix.Major(raw.Dev) || minor != unix.Minor(raw.Dev) {
 			continue
 		}
-		found[fields[3]+":"+fields[4]] = providerImage{path: path, name: name}
+		found[fields[3]+":"+fields[4]] = providerImage{path: path, name: name, targetRoot: root}
 	}
 	if err := sc.Err(); err != nil {
 		return providerImage{}, err
@@ -74,6 +76,43 @@ func mappedLibrary(pid int, specified string) (providerImage, error) {
 		return v, nil
 	}
 	return providerImage{}, errors.New("no library selected")
+}
+
+// Resolve even absolute debug-package symlinks inside the selected root.
+// Pin the file before checking its type so a FIFO or device is never opened
+// for reading. A missing or inaccessible tree still permits dynamic symbols.
+func targetDebugFile(root, path string) (*elf.File, error) {
+	dir, err := unix.Open(root, unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		if errors.Is(err, unix.ENOENT) || os.IsPermission(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	defer unix.Close(dir)
+	fd, err := unix.Openat2(dir, path, &unix.OpenHow{
+		Flags:   unix.O_PATH | unix.O_CLOEXEC,
+		Resolve: unix.RESOLVE_IN_ROOT | unix.RESOLVE_NO_MAGICLINKS,
+	})
+	if err != nil {
+		if errors.Is(err, unix.ENOENT) || errors.Is(err, unix.ENOSYS) || os.IsPermission(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	defer unix.Close(fd)
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil {
+		return nil, err
+	}
+	if st.Mode&unix.S_IFMT != unix.S_IFREG {
+		return nil, errors.New("target debug file is not regular")
+	}
+	sf, err := elf.Open(fmt.Sprintf("/proc/self/fd/%d", fd))
+	if os.IsPermission(err) {
+		return nil, nil
+	}
+	return sf, err
 }
 
 func mustInode(s string) uint64 { n, _ := strconv.ParseUint(s, 10, 64); return n }

@@ -144,7 +144,7 @@ func (r *placementReport) diagnose(unresolved int) {
 	case r.NodeAllocatable != nil && *r.NodeAllocatable < *r.Requested:
 		r.Finding, r.Check = "efa_node_capacity_shortfall", "The worker advertises fewer EFAs than requested. Check the device plugin and device health. Container visibility is unknown."
 	case r.NodeAllocatable != nil:
-		r.Finding, r.Check = "efa_node_capacity_sufficient", "The request fits the advertised node count. Check the running container with efadump devices and confirm process visibility separately."
+		r.Finding, r.Check = "efa_node_capacity_sufficient", "Node capacity covers the request. recognized_efa counts DRA devices only. Run efadump devices in the workload container to check visibility."
 	case r.Requested != nil:
 		r.Finding, r.Check = "request_only", "Node allocatable is unavailable. Check node read access or provide a fresh snapshot. A request cannot confirm allocation."
 	default:
@@ -156,6 +156,9 @@ func (r *placementReport) diagnose(unresolved int) {
 }
 
 func livePlacement(ctx context.Context, ns, pod, container string, expected int) (*placementReport, error) {
+	if _, err := exec.LookPath("kubectl"); err != nil {
+		return nil, errors.New("live placement requires kubectl on PATH. Run on a configured client with Python 3 and kubectl or supply a saved placement snapshot on stdin")
+	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "python3", "-I", "-B", "-c", kubernetes.PlacementScript, "--namespace", ns, "--pod", pod, "--container", container)
