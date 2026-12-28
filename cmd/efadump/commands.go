@@ -43,7 +43,8 @@ Select:
   --cgroup PATH         exact v2 path, --expect-pids N waits for N names with --wait
   --cgroup-prefix PATH  cgroup v2 subtree including its root
   --pod-uid UID         Kubernetes pod cgroup, independent of the container ID
-  --ofi-ops LIST        attach only these OFI operations, e.g. mr or read,write
+  --ofi-ops LIST        OFI operations to attach (default all). Use mr for registrations.
+                        Data probes can reduce throughput and drop trace events.
   --pid HOST_PID        up to 16 explicit live PIDs, one PID for a hook
   -B KiB                per-PID live ring, power of two from 4 to 262144 (4096 default)
   --duration TIME       live window, 0 until interrupted or PID exits
