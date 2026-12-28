@@ -1,4 +1,4 @@
-.TH EFADUMP 1 "December 23, 2026" "efadump" "User Commands"
+.TH EFADUMP 1 "December 28, 2026" "efadump" "User Commands"
 .SH NAME
 efadump \- trace AWS EFA call metadata or read saved event captures
 .SH SYNOPSIS
@@ -176,7 +176,11 @@ Port state alone cannot establish traffic.
 .B doctor
 Show the visible EFA device count, EFA counter directories, kernel support
 and available MR symbol families for a selected PID or library.
-A visible symbol alone cannot establish use.
+For stripped images the tracer checks its local build-ID tree, then the
+selected process's tree under /proc/PID/root. A matching
+.B \-\-symbols
+file overrides the search. The symbol_source field identifies the lookup
+result. A visible symbol alone cannot establish use.
 Use
 .B \-\-json
 to print one efadump/doctor/1 object with visibility and missing symbols.

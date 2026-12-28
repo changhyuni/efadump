@@ -4,11 +4,17 @@
 
 ## Test results
 
+### Unreleased
+
+A Linux test mapped a stripped `libfabric.so.1.27.0` in a separate mount namespace. Only the target had the matching build-ID file. On the same PID, v0.6.1 found zero probes automatically and 41 with an explicit file. The updated lookup found 41 automatically and selected six for `--ofi-ops mr`. This test stopped before attachment because kernel BTF was unavailable. Repeat the [two-container check](https://github.com/changhyuni/efadump/tree/main/examples/kubernetes#trace-a-stripped-provider) on an EFA worker.
+
 ### 0.6.1 preview
 
 Regression tests exercise containerd cgroup components, mismatched Pod UIDs and unavailable cgroup paths. A local mapped shared object checks that OFI reports its pathname while the tracer holds a file descriptor. Stub Kubernetes responses cover Pod completion during inspection and individual container states.
 
-AWS CLI v2.44.7 from the pinned Linux x86-64 image was tested against a loopback EC2 endpoint with synthetic credentials. The test checked both describe requests and both interface types. With `--require-self-rules`, missing self rules returned status 1 and complete rules returned 0. Live EC2, EFA and Kubernetes checks remain open.
+AWS CLI v2.44.7 from the pinned Linux x86-64 image was tested against a loopback EC2 endpoint with synthetic credentials. The test checked both describe requests and both interface types. With `--require-self-rules`, missing self rules returned status 1 and complete rules returned 0. A subsequent field test used two GPU workers. Pod UID selection found eight local ranks. All observed driver MR registrations paired with releases, with zero reported drops. The test also confirmed selection diagnostics, the mapped library pathname, completed Pod handling on macOS arm64 and a live EC2 security group lookup from the default image.
+
+The default image found no OFI symbols for a stripped provider. The same binary found 41 probes in the workload image and captured OFI and driver events there. These results cover different container environments. The reported `both` run used `--ofi-ops mr`. It does not measure the cost of tracing all data operations.
 
 ### 0.6.0 preview
 
