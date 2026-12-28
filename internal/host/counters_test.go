@@ -217,3 +217,46 @@ func TestCounters(t *testing.T) {
 		t.Fatal(d, r)
 	}
 }
+
+func TestDirections(t *testing.T) {
+	root := t.TempDir()
+	dir := testPort(t, root, "dev", "efa")
+	// An unrelated malformed file must not be sampled.
+	if err := os.WriteFile(filepath.Join(dir, "tx_pkts"), []byte("bad"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(dir, "rdma_read_resp_bytes")); err != nil {
+		t.Fatal(err)
+	}
+	var cfg counterConfig
+	f := flag.NewFlagSet("counters", flag.ContinueOnError)
+	cfg.flags(f)
+	if err := f.Parse([]string{"--directions", "--all-efa", "--sum", "--gb-per-sec", "--interval", "1ms", "--samples", "1"}); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := sampleCounters(context.Background(), root, cfg, &out, false); err != nil {
+		t.Fatal(err)
+	}
+	want := "tx=0.000GB/s rx=0.000GB/s send=0.000GB/s recv=0.000GB/s write=0.000GB/s write_rx=0.000GB/s read_rx=0.000GB/s rx_drops=+0 missing=rdma_read_resp_bytes"
+	if !strings.Contains(out.String(), want) {
+		t.Fatal(out.String())
+	}
+	out.Reset()
+	if err := sampleCounters(context.Background(), root, cfg, &out, true); err != nil {
+		t.Fatal(err)
+	}
+	var r counterRow
+	if err := json.Unmarshal(out.Bytes(), &r); err != nil || len(r.Delta) != 8 || len(r.GBPerSec) != 7 || !slices.Equal(r.Missing, []string{"rdma_read_resp_bytes"}) {
+		t.Fatal(err, r)
+	}
+	if _, ok := r.Delta["rdma_write_recv_bytes"]; !ok {
+		t.Fatal(r)
+	}
+	for _, args := range [][]string{{"--scope", "both"}, {"--scope", "device"}, {"--fields", "tx_bytes"}} {
+		err := Counters(context.Background(), append([]string{"--directions", "--all-efa"}, args...), &out, &out)
+		if err == nil || !strings.Contains(err.Error(), "--directions") {
+			t.Fatal(args, err)
+		}
+	}
+}
