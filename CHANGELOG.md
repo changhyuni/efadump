@@ -2,8 +2,18 @@
 
 ## Unreleased
 
+## 0.7.0 - Preview
+
 - Observe EFA address handle and local queue pair lifetimes with `peers`. Use `--show-addresses` to include GIDs and local QP numbers. An optional EC2 interface snapshot can identify the peer.
 - Use `counters --directions` for port TX and RX totals, operation byte counts and receive drops.
+
+Try `efadump peers --demo` without EFA hardware. For a live check, start `efadump peers --pid "$PID" --duration 10s` before EFA initialization. In another terminal, run `efadump counters --all-efa --directions --gb-per-sec`. See the [user guide](https://github.com/changhyuni/efadump/blob/v0.7.0/docs/USAGE.md#observe-address-handles-and-queue-pairs) for Pod selection and offline interface lookup.
+
+Peer addresses are disabled by default. Address handles and queue pairs have independent lifetimes. The port totals cover all processes using each port. These observations cannot identify the destination or completion of a particular operation. The pcapng format is unchanged.
+
+The new probes passed verifier checks and synthetic tests. [Two-worker validation](https://github.com/changhyuni/efadump/blob/v0.7.0/docs/VALIDATION.md#validate-peer-lifetimes-and-traffic-direction) of live attachment, peer mapping, traffic direction, event loss and overhead is pending.
+
+Pull the Linux x86-64 image with `docker pull ghcr.io/changhyuni/efadump:v0.7.0`.
 
 ## 0.6.2 - Preview
 
