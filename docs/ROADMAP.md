@@ -9,7 +9,7 @@ The current preview supports live tracing on Linux x86-64 and offline analysis o
 | 0.4.0 preview | CLI, capture replay and Wireshark | Reproduce the demo, sockets tests and archive checks. Record gaps in the [validation guide](VALIDATION.md). |
 | 0.5.0 | Live EFA validation | Document the kernel, driver and libfabric versions. Verify MR calls, paired driver events, event loss and a two-worker exchange. |
 | 0.6.0 | Kubernetes diagnostics | Validate device plugin and DRA examples separately. Test container restarts and confirm that PID selection fails safely when a target changes. |
-| 0.7.0 | NCCL workloads | Compare repeated baseline and traced runs with the same ranks, placement and message sizes. Report throughput, latency and loss. |
+| 0.7.0 preview | Peer lifetimes and directional counters | Validate AH and QP events and port direction on two workers. Compare baseline and traced NCCL runs with the same ranks, placement and message sizes. Report throughput and loss. |
 | 1.0.0 | CLI and capture compatibility | Define supported platforms, test older captures against the current reader and document migration and deprecation rules. |
 
 ## Peer and operation diagnostics

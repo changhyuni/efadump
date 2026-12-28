@@ -2,4 +2,4 @@
 // Package version identifies the CLI, extcap interface and capture writer.
 package version
 
-const Current = "0.6.2"
+const Current = "0.7.0"

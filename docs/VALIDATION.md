@@ -4,6 +4,14 @@
 
 ## Test results
 
+### 0.7.0 preview
+
+[PR #24](https://github.com/changhyuni/efadump/pull/24) passed the [Linux and macOS checks](https://github.com/changhyuni/efadump/actions/runs/52285208450). The verifier loaded the embedded programs and fresh Clang 18 and 19 builds with address collection disabled and enabled. These tests load programs without attaching to an EFA workload. Separate CO-RE tests used Linux 6.12.117 x86-64 BTF.
+
+Native tests simulated successful and failed driver calls, cross-thread cleanup, an unmatched destroy and a full ring. Offline tests checked default address omission, candidate MAC matching against synthetic EC2 inventory, duplicate rejection and partial counter coverage. The synthetic Wireshark extcap capture and replay tests passed.
+
+Live attachment, peer mapping and directional counter checks on EFA workers are pending. Follow the [two-worker test](#validate-peer-lifetimes-and-traffic-direction) to measure loss and overhead. The H200 throughput results below apply to earlier builds.
+
 ### 0.6.2 preview
 
 #### Published release
