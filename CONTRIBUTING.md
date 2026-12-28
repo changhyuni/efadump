@@ -29,13 +29,13 @@ Start in `cmd/efadump/commands.go` to follow a command. Keep process setup and a
 | `host` | EFA inventory, hardware counters, PCI addresses and GPU topology |
 | `nccl` | Startup logs, transport selection, plugin inspection and framework symbols |
 | `placement` | Kubernetes resource allocation and read-only placement checks |
-| `ec2` | EFA security group rules and optional AWS CLI lookups |
+| `ec2` | EFA interface snapshots, security group rules and optional AWS CLI lookups |
 | `version` | Version shared by the CLI, capture writer and extcap |
 | `testutil` | Test helpers for commands and fixtures |
 
 The capture pipeline passes an event handler to `trace.Live` or `trace.Demo`. Both feed the same filters and writers. Diagnostic packages can run independently of the capture pipeline.
 
-Keep probe sources in `bpf/`, the Lua dissector in `wireshark/` and cross-component checks in `tests/`. Edit the placement collector in `examples/kubernetes/placement.py`. The Go module embeds that file directly. `go install ./cmd/efadump` uses the checked-in `internal/trace/trace_bpfel.o` on Linux x86-64. Linux source builds use `make` and the `efadump_local` build tag to compile and test a separate object. For probe changes run `make clean && make CLANG=clang-19 LLVM_STRIP=llvm-strip-19 update-bpf` with the Debian 13 toolchain and review the binary diff with `llvm-objdump-19 -d`. Include the updated object and corresponding C sources together.
+Keep probe sources in `bpf/`, the Lua dissector in `wireshark/` and cross-component checks in `tests/`. Edit the placement collector in `examples/kubernetes/placement.py`. The Go module embeds that file directly. `go install ./cmd/efadump` uses the checked-in `internal/trace/trace_bpfel.o` and `internal/trace/peers_bpfel.o` on Linux x86-64. Linux source builds use `make` and the `efadump_local` build tag to compile and test fresh objects. For probe changes run `make clean && make CLANG=clang-19 LLVM_STRIP=llvm-strip-19 update-bpf` with the Debian 13 toolchain and review the binary diff with `llvm-objdump-19 -d`. Include each updated object with its corresponding C sources.
 
 ## Test locally
 
