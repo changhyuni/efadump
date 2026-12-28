@@ -84,6 +84,7 @@ func TestPlacementEvidenceLimits(t *testing.T) {
 	capacity = 16
 	check("efa_node_capacity_sufficient", "efa_count_met")
 	check("node_allocatable_efa=16", "process_visibility=confirmed")
+	check("recognized_efa counts DRA devices only", "efa_count_met")
 	p.NodeAllocatable = nil
 	p.Requests["vpc.amazonaws.com/efa"] = nil
 	check("insufficient_evidence", "efa_count_met")
@@ -113,6 +114,22 @@ func TestPlacementRejectsBadInputs(t *testing.T) {
 		if err == nil || out.Len() != 0 {
 			t.Fatal(args)
 		}
+	}
+}
+
+func TestPlacementMissingKubectl(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	var out, log bytes.Buffer
+	err := Explain(context.Background(), []string{"--namespace", "training", "--pod", "worker",
+		"--container", "trainer", "--expect-efa", "2", "--json"}, strings.NewReader(""), &out, &log)
+	if err == nil || !strings.Contains(err.Error(), "kubectl on PATH") || out.Len() != 0 || log.Len() != 0 {
+		t.Fatal(err, out.String(), log.String())
+	}
+	// Snapshot replay does not need Python, kubectl or a live cluster.
+	data := testutil.Example(t, "efa-topology", "restored.json")
+	text, _ := testutil.Run(t, Explain, data, "--expect-efa", "10")
+	if !strings.Contains(text, "efa_count_met") {
+		t.Fatal(text)
 	}
 }
 
