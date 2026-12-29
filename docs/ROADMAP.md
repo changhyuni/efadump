@@ -2,7 +2,7 @@
 
 efadump focuses on AWS Elastic Fabric Adapter (EFA). Device discovery, counter sampling and live probes target EFA. The sockets example provides a local test path. Generic InfiniBand and RoCE support is outside the project scope.
 
-The current preview supports live tracing on Linux x86-64 and offline analysis on Linux and macOS. The next priority is repeatable hardware validation of the distributed binaries. The versions below are planning targets. Scope can change as test results arrive.
+The current release supports live tracing on Linux x86-64 and offline analysis on Linux and macOS. The next priority is to reduce event loss during multi-rank OFI tracing. Future versions are planning targets.
 
 | Target | Focus | Evidence for completion |
 | --- | --- | --- |
@@ -10,8 +10,14 @@ The current preview supports live tracing on Linux x86-64 and offline analysis o
 | 0.5.0 | Live EFA validation | Document the kernel, driver and libfabric versions. Verify MR calls, paired driver events, event loss and a two-worker exchange. |
 | 0.6.0 | Kubernetes diagnostics | Validate device plugin and DRA examples separately. Test container restarts and confirm that PID selection fails safely when a target changes. |
 | 0.7.0 preview | Peer lifetimes and directional counters | [Two-worker validation](VALIDATION.md#h200-field-test) covered AH and QP lifetimes, peer mapping, write direction, overhead and loss on a subsequent main build. |
-| 0.8.0 preview | Capture options and OFI diagnostics | Compare late attachment with an early start using the release binary. Record transition counts, active unmatched returns and ring drops separately. |
+| 0.8.0 | Capture options and OFI diagnostics | The [H200 retest](VALIDATION.md#live-attachment-on-h200) found zero active unmatched returns in 18 late attachments. Eight-rank runs still lost trace events. |
 | 1.0.0 | CLI and capture compatibility | Define supported platforms, test older captures against the current reader and document migration and deprecation rules. |
+
+## Next priority
+
+Prototype bounded in-kernel counts and byte totals by PID and operation. Start with known request lengths and report unknown lengths, retries, failed requests and map pressure separately. The [eight-rank captures](VALIDATION.md#live-attachment-on-h200) motivate this work.
+
+Compare live text, file output and aggregation using the same ranks, probe set, start time, ring size and capture interval. Verify counts against a workload with known request counts, then measure loss and NCCL bus bandwidth against an untraced baseline. Aggregation still incurs probe cost.
 
 ## Peer and operation diagnostics
 
@@ -19,7 +25,7 @@ Start with [AH and QP lifetime checks](VALIDATION.md#validate-peer-lifetimes-and
 
 - Resolve an OFI operation through its address vector and local endpoint. Test handle reuse, multi-rail workloads, late attachment and missing debug information. Leave ambiguous mappings unknown.
 - Correlate submissions with actual completion records, including errors and suppressed completions. A poll call alone cannot establish the result or latency of one operation.
-- Compare a bounded in-kernel aggregate by process, peer and operation with a short full trace. Report missing mappings, map pressure and throughput overhead. Aggregation still incurs probe cost.
+- Add peer totals once the mapping is reliable. Report missing mappings explicitly.
 
 Keep address display opt-in. Exclude payloads, memory addresses and MR keys. Validate each workload and provider build separately before claiming support.
 

@@ -22,7 +22,7 @@
 
 efadump traces memory registrations and libfabric calls for selected processes on AWS Elastic Fabric Adapter (EFA). It uses eBPF to collect host events. Use [tcpdump-style options](docs/USAGE.md#tcpdump-options) to filter events in the terminal or save events to a pcapng file.
 
-**[v0.8.0 preview](https://github.com/changhyuni/efadump/releases/tag/v0.8.0).** Trace on Linux x86-64. Replay captures and analyze logs on Linux or macOS. Review [validation coverage](docs/VALIDATION.md) before tracing a training job.
+**[efadump v0.8.0](https://github.com/changhyuni/efadump/releases/tag/v0.8.0).** Trace on Linux x86-64. Replay captures and analyze logs on Linux or macOS. Review [validation coverage](docs/VALIDATION.md) before tracing a training job.
 
 ## Quick start
 
@@ -35,7 +35,7 @@ Inspect two 1 MiB WRITE calls in a synthetic capture. You can try it without an 
 <details>
 <summary>Install with Go on Linux or macOS</summary>
 
-With Go 1.23 or later, install the preview release and use `efadump` in place of `./bin/efadump`. Download the sample separately or use `efadump -i demo`.
+With Go 1.23 or later, install the release and use `efadump` in place of `./bin/efadump`. Download the sample separately or use `efadump -i demo`.
 
 ```bash
 go install github.com/changhyuni/efadump/cmd/efadump@v0.8.0
@@ -93,6 +93,8 @@ For a training job, [wait for a process or select multiple ranks](docs/USAGE.md#
 To see which local adapters a rank opens, start [`peers`](docs/USAGE.md#observe-address-handles-and-queue-pairs) before EFA initialization. Try `efadump peers --demo` offline. Use `efadump counters --all-efa --directions --gb-per-sec` for traffic on each port.
 
 For NCCL registration checks, use [`-i both --ofi-ops mr`](docs/USAGE.md#limit-ofi-overhead) with matching [provider symbols](docs/USAGE.md#check-provider-symbols). In a [two-node H200 test](docs/VALIDATION.md#h200-field-test), all 2,138 registrations paired with releases and the rings dropped no events. Full tracing reduced bus bandwidth by 39%. To [inspect NCCL writes](docs/USAGE.md#inspect-nccl-writes), record a separate, short capture on one rank.
+
+For live OFI data, start with one rank for five seconds. The [v0.8.0 H200 retest](docs/VALIDATION.md#live-attachment-on-h200) reported zero active unmatched returns in 18 late attachments. For multiple ranks, save to a file with `-w` and [check ring drops per PID](docs/USAGE.md#interpret-ofi-counters) before relying on event totals.
 
 Captures contain host event metadata. They exclude raw SRD packets, application payloads, virtual addresses and RDMA keys.
 

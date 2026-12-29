@@ -1,10 +1,35 @@
 # Validation
 
-**Scope.** The Linux x86-64 test suite covers synthetic events, simulated sysfs and local libfabric sockets. For each preview, repeat attachment, probe coverage, event loss and overhead checks on an authorized EFA worker.
+**Scope.** The Linux x86-64 test suite covers synthetic events, simulated sysfs and local libfabric sockets. For each release, repeat attachment, probe coverage, event loss and overhead checks on an authorized EFA worker.
 
 ## Test results
 
-### 0.8.0 preview
+### 0.8.0
+
+#### Live attachment on H200
+
+A contributor verified that the tracer container on the EFA worker ran the same binary as the [v0.8.0 Linux amd64 archive](https://github.com/changhyuni/efadump/releases/tag/v0.8.0). The executable in the archive and the published image has SHA-256 `7d6854feacad6f2cf17820903cc333b13d9f4324040e91f503d01a05dcec39c8`.
+
+All 18 captures started during a 4 GiB NCCL all-reduce exited successfully. Every traced PID reported `orphan_exits=0`. All 17 single-rank captures reported `ring_dropped=0`.
+
+The first five runs used `efadump -i ofi --pid "$PID" -Q out --duration 5s`. The table gives approximate event counts per run and ranges for the two transition counters. The last row gives total events across eight ranks and transition counts per PID.
+
+| Late attachment | Runs | Events | `ofi_attach_orphans` | `ofi_detach_orphans` |
+| --- | ---: | ---: | ---: | ---: |
+| One rank, outbound | 5 | 660,000 | 17–45 | 19,000–35,000 |
+| Three other ranks, one at a time | 3 | 660,000 | 23–59 | 22,000–32,000 |
+| All 41 OFI probes | 3 | 680,000–690,000 | 33–35 | 25,000–38,000 |
+| Stop at `-c 50` | 3 | 50 | 19–21 | 22,000–25,000 |
+| Write to a file with `-w` | 1 | 706,000 | 20 | 30,000 |
+| `--ofi-ops mr` | 1 | 0 | 0 | 0 |
+| `-i any -Q out` | 1 | 675,000 | 23 | 45,000 |
+| Eight ranks, live text | 1 | 2,240,000 | 1,500–2,700 | 31,000–46,000 |
+
+No memory registrations occurred during the MR-only window. The single-rank runs also show why a large detach count can coexist with zero ring drops. At about 260,000 calls/s, a 0.1 s gap between removing the entry and return probes accounts for roughly 26,000 unmatched returns during teardown.
+
+**Eight-rank control.** A separate file capture used `-i ofi -Q out --comm all_reduce_perf --wait` with all eight ranks selected before startup. After job exit, all three unmatched-return counters were zero on every rank. The default rings dropped about 20% of trace events. The late live-text run dropped about 420,000 events per PID, or 60% overall. Both timing and output mode changed between runs. These percentages describe trace loss and cannot isolate the cost of terminal output. See [capture guidance](USAGE.md#interpret-ofi-counters).
+
+#### Regression tests
 
 The native regression test simulates 50,000 unmatched OFI returns during attachment. It checks active and teardown counts, matched calls across phase changes and independent driver accounting. The privileged `TestDriverVerifier/OFIWindow` test attaches uprobes to a private child process on Linux x86-64. It checks one unmatched return in each phase and one matched 64-byte WRITE. This test requires a C compiler and multi-uprobe support.
 
@@ -27,7 +52,7 @@ All 2,138 driver registrations paired with releases. Outbound selection attached
 - **Direction.** A scatter run switched the root between ranks 0 and 8. For each direction, the sender's `write` byte count matched the receiver's `write_rx` exactly. Reverse writes were zero.
 - **Capture and replay.** Live and saved captures exercised direction, count, numbering, metadata lengths, hex output, ring sizing, file rotation, skipping, print sampling and stdout piping. Classic pcap replay passed. TShark with the Lua dissector decoded approximately 78,000 frames in 4.6 seconds on macOS.
 
-**Release retest.** This build predates the OFI counter change. Attaching with `--pid` during a busy run reported 8,000–50,000 unmatched returns. Starting with `--comm --wait` reported zero. Repeat both cases with the release binary and the same probe selection. Compare `ofi_attach_orphans`, `ofi_detach_orphans`, `orphan_exits` and `ring_dropped` per PID. Check active misses even if most returns fall in the setup window. See the [write capture example](USAGE.md#inspect-nccl-writes).
+**Before the counter change.** On 92ac426, attaching with `--pid` during a busy run reported 8,000–50,000 unmatched returns. Starting with `--comm --wait` reported zero. The [v0.8.0 retest](#live-attachment-on-h200) separated setup and teardown from active tracing.
 
 ### 0.7.0 preview
 
