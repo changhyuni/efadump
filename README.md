@@ -22,7 +22,7 @@
 
 efadump traces memory registrations and libfabric calls for selected processes on AWS Elastic Fabric Adapter (EFA). It uses eBPF to collect host events. Use [tcpdump-style options](docs/USAGE.md#tcpdump-options) to filter events in the terminal or save events to a pcapng file.
 
-**[efadump v0.8.0](https://github.com/changhyuni/efadump/releases/tag/v0.8.0).** Trace on Linux x86-64. Replay captures and analyze logs on Linux or macOS. Review [validation coverage](docs/VALIDATION.md) before tracing a training job.
+**[efadump v0.1.0](https://github.com/changhyuni/efadump/releases/tag/v0.1.0).** Trace on Linux x86-64. Replay captures and analyze logs on Linux or macOS. Review [validation coverage](docs/VALIDATION.md) before tracing a training job.
 
 ## Quick start
 
@@ -37,8 +37,10 @@ Inspect two 1 MiB WRITE calls in a synthetic capture. You can try it without an 
 
 With Go 1.23 or later, install the release and use `efadump` in place of `./bin/efadump`. Download the sample separately or use `efadump -i demo`.
 
+Release numbering restarted at v0.1.0 with the tracing and replay behavior of v0.8.0. Pin the version below because Go ranks the earlier v0.8.0 tag higher.
+
 ```bash
-go install github.com/changhyuni/efadump/cmd/efadump@v0.8.0
+go install github.com/changhyuni/efadump/cmd/efadump@v0.1.0
 efadump -i demo -ttt -q 'write'
 ```
 

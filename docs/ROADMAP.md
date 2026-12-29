@@ -11,6 +11,7 @@ The current release supports live tracing on Linux x86-64 and offline analysis o
 | 0.6.0 | Kubernetes diagnostics | Validate device plugin and DRA examples separately. Test container restarts and confirm that PID selection fails safely when a target changes. |
 | 0.7.0 preview | Peer lifetimes and directional counters | [Two-worker validation](VALIDATION.md#h200-field-test) covered AH and QP lifetimes, peer mapping, write direction, overhead and loss on a subsequent main build. |
 | 0.8.0 | Capture options and OFI diagnostics | The [H200 retest](VALIDATION.md#live-attachment-on-h200) found zero active unmatched returns in 18 late attachments. Eight-rank runs still lost trace events. |
+| 0.1.0 | Release numbering restart | Retain the v0.8.0 tracing behavior and [verify replay](VALIDATION.md#010) of earlier captures. |
 | 1.0.0 | CLI and capture compatibility | Define supported platforms, test older captures against the current reader and document migration and deprecation rules. |
 
 ## Next priority

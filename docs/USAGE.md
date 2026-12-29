@@ -8,8 +8,10 @@ Live capture runs on Linux x86-64. Replay, conversion, filtering and log analysi
 
 **With Go 1.23 or later.** Install the tagged release for a reproducible version. It embeds the Linux x86-64 CO-RE objects and the Kubernetes placement helper. It needs no Clang installation or local BPF headers.
 
+**Version selection.** Release numbering restarted at v0.1.0. The earlier v0.8.0 tag remains available and sorts higher under [Go version queries](https://go.dev/ref/mod#version-queries). Use `@v0.1.0` explicitly. Existing captures remain readable.
+
 ```bash
-go install github.com/changhyuni/efadump/cmd/efadump@v0.8.0
+go install github.com/changhyuni/efadump/cmd/efadump@v0.1.0
 efadump -i demo --count 'write and retry'
 ```
 
@@ -27,10 +29,10 @@ make install PREFIX="$HOME/.local"
 
 The last step installs `efadump` and its [manual](efadump.1) for the current user. The examples below use the local binary so they also work without installation.
 
-**From a release archive.** Download the archive and `SHA256SUMS` from the [v0.8.0 release](https://github.com/changhyuni/efadump/releases/tag/v0.8.0). Verify the checksum before extracting the archive.
+**From a release archive.** Download the archive and `SHA256SUMS` from the [v0.1.0 release](https://github.com/changhyuni/efadump/releases/tag/v0.1.0). Verify the checksum before extracting the archive.
 
 ```bash
-name=efadump_0.8.0_linux_amd64
+name=efadump_0.1.0_linux_amd64
 grep -F "  $name.tar.gz" SHA256SUMS | sha256sum -c -
 tar -xzf "$name.tar.gz"
 cd "$name"
@@ -536,7 +538,7 @@ demo=examples/efa-connect
 
 #### Check two EC2 workers
 
-For live lookups, the `ghcr.io/changhyuni/efadump:v0.8.0` image includes [AWS CLI v2](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-docker.html). Standalone binaries require `aws` on `PATH`. The v0.6.0 image and the `minimal` build target support offline snapshots. Check the packaged client with `docker run --rm --network=none --entrypoint aws ghcr.io/changhyuni/efadump:v0.8.0 --version`.
+For live lookups, the `ghcr.io/changhyuni/efadump:v0.1.0` image includes [AWS CLI v2](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-docker.html). Standalone binaries require `aws` on `PATH`. The v0.6.0 image and the `minimal` build target support offline snapshots. Check the packaged client with `docker run --rm --network=none --entrypoint aws ghcr.io/changhyuni/efadump:v0.1.0 --version`.
 
 Use a trusted AWS profile or workload role and set the region. Run as an ordinary user. For EKS, verify the current context and choose two running Pods from the failed job on different nodes. Replace the names below. Skip the Kubernetes lookups if you already know the two EC2 instance IDs.
 
