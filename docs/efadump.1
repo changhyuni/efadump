@@ -1,4 +1,4 @@
-.TH EFADUMP 1 "December 28, 2026" "efadump 0.7.0" "User Commands"
+.TH EFADUMP 1 "December 29, 2026" "efadump 0.8.0" "User Commands"
 .SH NAME
 efadump \- trace AWS EFA call metadata or read saved event captures
 .SH SYNOPSIS
@@ -464,7 +464,29 @@ Report counts and lengths per registration path,
 rounded maximum lifetime and exact nanoseconds.
 Pairing resets per input and pcapng section. An unmatched registration
 may extend beyond the observation window.
+.SH DIAGNOSTICS
+OFI return probes attach first and detach last.
+Unmatched returns during these transitions appear in
+.B ofi_attach_orphans
+and
+.BR ofi_detach_orphans .
+The
+.B orphan_exits
+counter covers unmatched OFI returns during active tracing, including
+calls that began during setup, and all unmatched driver returns.
+Check
+.B ring_dropped
+separately for ring buffer loss.
 .SH EXAMPLES
+An MR-only capture contains no writes.
+To inspect individual write lengths, use a short capture on a rank
+that has loaded libfabric. Choose a size filter after checking the sample.
+.nf
+efadump \-i ofi \-\-pid 1234 \-\-ofi\-ops write \-Q out \-\-duration 2s \-w writes.pcapng
+efadump \-r writes.pcapng \-q \-c 10 'write'
+.fi
+.PP
+Other examples
 .nf
 efadump \-nnvv \-i demo \-Q out \-c 2 'write and bytes >= 1MiB'
 efadump \-r job.pcapng \-ttt 'retry or error'

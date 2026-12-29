@@ -185,7 +185,7 @@ func (c *options) prepare(f *flag.FlagSet, in io.Reader, o *output) error {
 		return errors.New("-y supports WIRESHARK_UPPER_PDU (252) only, see -L")
 	}
 	if c.snapshot != 0 && c.snapshot < snapLen {
-		return errors.New("efadump requires complete metadata records, use -s 0 or a snapshot length of at least 65535")
+		return errors.New("use -s 0 or at least 65535 to keep metadata records complete")
 	}
 	if c.listSources || c.listLinks {
 		if c.listSources && c.listLinks || c.write != "" || c.read != "" || c.list != "" || len(args) != 0 || c.expressionFile != "" {

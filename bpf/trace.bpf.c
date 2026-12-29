@@ -34,7 +34,12 @@ struct {
     __uint(type, BPF_MAP_TYPE_RINGBUF);
     __uint(max_entries, 1 << 22);
 } events SEC(".maps");
-enum issue { RING_OVERFLOW, STATE_FAILURE, ORPHAN_EXIT, METADATA_MISSING, STALE, ISSUES };
+// Each traced PID has a private collection. The return link is installed
+// first and removed last. Only consult the phase for an unpaired OFI exit.
+enum phase { OFI_ATTACHING, OFI_ACTIVE, OFI_DETACHING };
+volatile __u32 ofi_phase;
+enum issue { RING_OVERFLOW, STATE_FAILURE, ORPHAN_EXIT, METADATA_MISSING, STALE,
+             OFI_ATTACH_ORPHAN, OFI_DETACH_ORPHAN, ISSUES };
 struct {
     __uint(type, BPF_MAP_TYPE_PERCPU_ARRAY);
     __uint(max_entries, ISSUES);
@@ -101,7 +106,12 @@ static __always_inline int leave(struct pt_regs *ctx, int driver)
     __u32 op = bpf_get_attach_cookie(ctx) & 255;
     struct call_key key = {.id = id, .op = op};
     struct pending *p = bpf_map_lookup_elem(&calls, &key);
-    if (!p) { count(ORPHAN_EXIT); return 0; }
+    if (!p) {
+        __u32 phase = driver ? OFI_ACTIVE : ofi_phase;
+        count(phase == OFI_ATTACHING ? OFI_ATTACH_ORPHAN :
+              phase == OFI_DETACHING ? OFI_DETACH_ORPHAN : ORPHAN_EXIT);
+        return 0;
+    }
     if (p->depth) { p->depth--; return 0; }
     struct event e = p->ev;
     __u64 h = p->handle;

@@ -2,9 +2,17 @@
 
 ## Unreleased
 
+## 0.8.0 - Preview
+
 - Use `-Q in|out|inout` or the `inbound` and `outbound` filters to select local data requests. Direction also narrows the live OFI probe set. Retried and failed requests can match.
 - Combine tcpdump options such as `-nnvv -s0 -w FILE`. Use `--skip` to omit matches and `--print-sampling` to limit terminal output while saving the full selection.
 - Inspect Wireshark Upper PDU metadata with `-e`, `--lengths`, `-xx` and `-XX`. Existing captures remain readable. The record contains no application payload.
+- Check `ofi_attach_orphans` and `ofi_detach_orphans` separately when attaching to a running rank. `orphan_exits` still covers unmatched returns during active tracing and all unmatched driver returns. Ring loss accounting is unchanged.
+- Use separate [NCCL write and registration captures](https://github.com/changhyuni/efadump/blob/v0.8.0/docs/USAGE.md#inspect-nccl-writes). Invalid `-s` values now produce a single program prefix.
+
+In a [two-worker H200 test on 92ac426](https://github.com/changhyuni/efadump/blob/v0.8.0/docs/VALIDATION.md#h200-field-test), peer and MR tracing reported zero ring drops. Full tracing reduced bus bandwidth by 39% and dropped 31% of trace events. With `-i ofi -Q out`, bandwidth fell by 23% and 12% of trace events were dropped. Use short samples for data operations. The new transition counters still need a live EFA retest.
+
+Pull the Linux x86-64 image with `docker pull ghcr.io/changhyuni/efadump:v0.8.0`.
 
 ## 0.7.0 - Preview
 

@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+status=0
+message=$(./bin/efadump -i demo -s 100 2>&1) || status=$?
+test "$status" = 1
+test "$message" = "efadump: use -s 0 or at least 65535 to keep metadata records complete"
 for args in 'sockets 0 efa' 'efa 0 unknown'; do
     status=0
     ./bin/mr-workload $args >/dev/null 2>&1 || status=$?

@@ -95,8 +95,10 @@ Filters (quote the expression after all options):
 
 Examples:
   efadump -nnvv -i demo -Q out -c 2 'write and bytes >= 1MiB'
-  efadump -i both --pid 1234 --ofi-ops mr -nn -s0 -w job.pcapng
-  efadump -r job.pcapng -tttt 'pid 4242 and (retry or error)'
+  efadump -i both --pid 1234 --ofi-ops mr -nn -s0 -w registrations.pcapng
+  efadump -r registrations.pcapng --mr-summary mr
+  efadump -i ofi --pid 1234 --ofi-ops write -Q out --duration 2s -c 1000 -w nccl-writes.pcapng
+  efadump -r nccl-writes.pcapng -q -c 10 'write'
   efadump -i demo -w - | wireshark -k -i -
   efadump trace --pid 1234 --layer driver --mr-summary
 

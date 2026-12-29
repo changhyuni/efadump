@@ -22,7 +22,7 @@
 
 efadump traces memory registrations and libfabric calls for selected processes on AWS Elastic Fabric Adapter (EFA). It uses eBPF to collect host events. Use [tcpdump-style options](docs/USAGE.md#tcpdump-options) to filter events in the terminal or save events to a pcapng file.
 
-**[v0.7.0 preview](https://github.com/changhyuni/efadump/releases/tag/v0.7.0).** Trace on Linux x86-64. Replay captures and analyze logs on Linux or macOS. Review [validation coverage](docs/VALIDATION.md) before tracing a training job.
+**[v0.8.0 preview](https://github.com/changhyuni/efadump/releases/tag/v0.8.0).** Trace on Linux x86-64. Replay captures and analyze logs on Linux or macOS. Review [validation coverage](docs/VALIDATION.md) before tracing a training job.
 
 ## Quick start
 
@@ -38,7 +38,7 @@ Inspect two 1 MiB WRITE calls in a synthetic capture. You can try it without an 
 With Go 1.23 or later, install the preview release and use `efadump` in place of `./bin/efadump`. Download the sample separately or use `efadump -i demo`.
 
 ```bash
-go install github.com/changhyuni/efadump/cmd/efadump@v0.7.0
+go install github.com/changhyuni/efadump/cmd/efadump@v0.8.0
 efadump -i demo -ttt -q 'write'
 ```
 
@@ -92,7 +92,7 @@ For a training job, [wait for a process or select multiple ranks](docs/USAGE.md#
 
 To see which local adapters a rank opens, start [`peers`](docs/USAGE.md#observe-address-handles-and-queue-pairs) before EFA initialization. Try `efadump peers --demo` offline. Use `efadump counters --all-efa --directions --gb-per-sec` for traffic on each port.
 
-For NCCL registration checks, use [`-i both --ofi-ops mr`](docs/USAGE.md#limit-ofi-overhead) with matching [provider symbols](docs/USAGE.md#check-provider-symbols). In [one two-node all-reduce test](docs/VALIDATION.md#062-preview), this selected six of 41 functions per rank and dropped no events. Tracing all OFI operations reduced bus bandwidth by 40% in that run.
+For NCCL registration checks, use [`-i both --ofi-ops mr`](docs/USAGE.md#limit-ofi-overhead) with matching [provider symbols](docs/USAGE.md#check-provider-symbols). In a [two-node H200 test](docs/VALIDATION.md#h200-field-test), all 2,138 registrations paired with releases and the rings dropped no events. Full tracing reduced bus bandwidth by 39%. To [inspect NCCL writes](docs/USAGE.md#inspect-nccl-writes), record a separate, short capture on one rank.
 
 Captures contain host event metadata. They exclude raw SRD packets, application payloads, virtual addresses and RDMA keys.
 
