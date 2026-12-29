@@ -77,7 +77,29 @@ func (ls *links) driver(c *ebpf.Collection, log io.Writer) error {
 	return nil
 }
 
+// Match enum phase in trace.bpf.c. The zero value covers initial attachment.
+const (
+	ofiAttaching uint32 = iota
+	ofiActive
+	ofiDetaching
+)
+
+// Links close in reverse order. Mark the start of teardown before removing
+// the entry link, including on cancellation, output errors and capture limits.
+type ofiEntry struct {
+	link.Link
+	phase *ebpf.Variable
+}
+
+func (e ofiEntry) Close() error {
+	return errors.Join(e.phase.Set(ofiDetaching), e.Link.Close())
+}
+
 func (ls *links) provider(c *ebpf.Collection, pid int, image providerImage, ps []probe, log io.Writer) error {
+	phase := c.Variables["ofi_phase"]
+	if phase == nil || phase.ReadOnly() {
+		return errors.New("missing writable BPF ofi_phase")
+	}
 	ex, err := link.OpenExecutable(image.path)
 	if err != nil {
 		return err
@@ -87,6 +109,8 @@ func (ls *links) provider(c *ebpf.Collection, pid int, image providerImage, ps [
 		opts.Addresses = append(opts.Addresses, p.offset)
 		opts.Cookies = append(opts.Cookies, p.cookie)
 	}
+	// Entry first would leave stale frames for calls returning before the
+	// return link is ready. Keep the return link around the entire pair.
 	out, err := ex.UretprobeMulti(nil, c.Programs["u_leave"], opts)
 	if err != nil {
 		return fmt.Errorf("uretprobe.multi (requires kernel support, typically Linux 6.6+): %w", err)
@@ -96,7 +120,10 @@ func (ls *links) provider(c *ebpf.Collection, pid int, image providerImage, ps [
 	if err != nil {
 		return fmt.Errorf("uprobe.multi: %w", err)
 	}
-	*ls = append(*ls, in)
+	*ls = append(*ls, ofiEntry{in, phase})
+	if err := phase.Set(ofiActive); err != nil {
+		return fmt.Errorf("activate OFI diagnostics: %w", err)
+	}
 	logProvider(log, pid, image, ps)
 	return nil
 }
@@ -109,9 +136,19 @@ func logProvider(log io.Writer, pid int, image providerImage, ps []probe) {
 	fmt.Fprintln(log)
 }
 
-func reportIssues(m *ebpf.Map, log io.Writer, pid int) {
+// Keep the common issue slots in the same order for driver and peer traces.
+func issueLabels(ofi bool) []string {
+	labels := []string{"ring_dropped", "map_failures", "orphan_exits", "bad_metadata", "stale_calls"}
+	if ofi {
+		labels = append(labels, "ofi_attach_orphans", "ofi_detach_orphans")
+	}
+	return labels
+}
+
+func reportIssues(c *ebpf.Collection, log io.Writer, pid int) {
+	m := c.Maps["issues"]
 	var line strings.Builder
-	for i, label := range []string{"ring_dropped", "map_failures", "orphan_exits", "bad_metadata", "stale_calls"} {
+	for i, label := range issueLabels(c.Programs["u_leave"] != nil) {
 		var cpus []uint64
 		if err := m.Lookup(uint32(i), &cpus); err != nil {
 			fmt.Fprintf(&line, "%s=unknown ", label)
@@ -324,7 +361,7 @@ func stream(ctx context.Context, t Target, fd int, duration time.Duration, spec 
 			return
 		}
 	}()
-	defer func() { close(done); <-stopped; ls.close(); reportIssues(c.Maps["issues"], log, t.PID) }()
+	defer func() { close(done); <-stopped; ls.close(); reportIssues(c, log, t.PID) }()
 	var rec ringbuf.Record
 	for {
 		err := reader.ReadInto(&rec)

@@ -179,6 +179,10 @@ func TestProbeSpec(t *testing.T) {
 	if len(spec.Programs) != 4 || spec.Maps["events"].Type != ebpf.RingBuf {
 		t.Fatal("missing programs/maps")
 	}
+	phase := spec.Variables["ofi_phase"]
+	if phase == nil || phase.Constant() || phase.Size() != 4 || int(spec.Maps["issues"].MaxEntries) != len(issueLabels(true)) {
+		t.Fatal("OFI phase or diagnostic slots missing")
+	}
 	var pid uint32
 	if err := spec.Variables["target_pid"].Get(&pid); err != nil || pid != 88 {
 		t.Fatal(pid, err)
@@ -243,6 +247,7 @@ func TestDriverVerifier(t *testing.T) {
 		t.Fatal(loadError(err, true))
 	}
 	c.Close()
+	t.Run("OFIWindow", testOFIWindow)
 	for _, show := range []bool{false, true} {
 		peers, err := peerSpec(uint32(os.Getpid()), show)
 		if err != nil {
