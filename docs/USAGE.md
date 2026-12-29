@@ -27,10 +27,10 @@ make install PREFIX="$HOME/.local"
 
 The last step installs `efadump` and its [manual](efadump.1) for the current user. The examples below use the local binary so they also work without installation.
 
-**From a release archive.** Download the archive and `SHA256SUMS` from the [v0.7.0 preview](https://github.com/changhyuni/efadump/releases/tag/v0.7.0). Verify the checksum before extracting the archive.
+**From a release archive.** Download the archive and `SHA256SUMS` from the [v0.8.0 preview](https://github.com/changhyuni/efadump/releases/tag/v0.8.0). Verify the checksum before extracting the archive.
 
 ```bash
-name=efadump_0.7.0_linux_amd64
+name=efadump_0.8.0_linux_amd64
 grep -F "  $name.tar.gz" SHA256SUMS | sha256sum -c -
 tar -xzf "$name.tar.gz"
 cd "$name"
@@ -174,7 +174,8 @@ For NCCL buffer registration, start with `-i driver`. To compare provider reques
 ```bash
 sudo ./bin/efadump -i both --ofi-ops mr --comm all_reduce_perf \
   --pod-uid "$POD_UID" --expect-pids 8 --wait --wait-timeout 90s \
-  --duration 0 --mr-summary -w job.pcapng
+  --duration 0 --mr-summary -w registrations.pcapng
+sudo ./bin/efadump -r registrations.pcapng --mr-summary mr
 ```
 
 Use one of `--cgroup` (exact path), `--cgroup-prefix` (a directory and its descendants) or `--pod-uid` (a Pod component in cgroupfs or systemd paths) with `--comm`. The latter two work before the container ID is known. A replacement Pod needs a new UID. The tracing process must see the host tasks and their unified cgroup paths. See the [Kubernetes example](https://github.com/changhyuni/efadump/tree/main/examples/kubernetes#trace-a-pod-before-the-ranks-start).
@@ -187,9 +188,27 @@ On attachment, `OFI image=` shows the library path from the target process's map
 
 Unfiltered `-i both` and `-i ofi` request every supported OFI operation. If the selection includes data operations, the CLI warns once on stderr before waiting for ranks. `--mr-summary` only adds a report. Pair it with `--ofi-ops mr` to avoid data probes.
 
-In [one eight-rank capture](VALIDATION.md#062-preview), full tracing reduced bus bandwidth by 40% and lost about 72% of trace events. Start with one rank and a short window when you need data operations. Compare the selected and available function counts and check each rank's ring drops before interpreting the capture. Increasing `-B` gives the reader more room for bursts while the workload still pays for every probe invocation.
+In an [eight-rank H200 test](VALIDATION.md#h200-field-test), full tracing reduced bus bandwidth by 39% and dropped 31% of trace events. With `-i ofi -Q out`, bandwidth fell by 23% and the rings dropped 12% of events. Compare the selected and available function counts and check each rank's ring drops before interpreting the capture. Increasing `-B` gives the reader more room for bursts while the workload still pays for every probe invocation.
 
 A quiet driver trace can also indicate that libfabric was absent at attachment. Check the final NCCL network and library load time.
+
+### Inspect NCCL writes
+
+The MR-only file above contains no WRITE events. For a short sample, set `PID` to the host PID of one rank that has loaded libfabric. Start the capture during a collective that uses OFI writes. Data probes can slow down the entire job.
+
+```bash
+sudo ./bin/efadump -i ofi --pid "$PID" --ofi-ops write -Q out \
+  --duration 2s -c 1000 -w nccl-writes.pcapng
+sudo ./bin/efadump -r nccl-writes.pcapng -q -c 10 'write'
+```
+
+Inspect the lengths before choosing a threshold. In the [H200 field test](VALIDATION.md#h200-field-test), a 16 GiB collective used individual writes of roughly 128–300 KiB. A 1 MiB minimum excluded all of them. Adjust the example below to your sample. A successful function return does not establish remote completion.
+
+```bash
+sudo ./bin/efadump -r nccl-writes.pcapng --count 'write and len >= 128KiB'
+```
+
+When attaching to a busy rank, read the per-PID counters on stderr. `ofi_attach_orphans` and `ofi_detach_orphans` count returns without a matching entry during setup and teardown. The return probe attaches first and detaches last. `orphan_exits` counts unmatched OFI returns while both probes are active and all unmatched driver returns. A call that started during setup can return after activation and still count there. `ring_dropped` reports ring buffer loss separately.
 
 ### Check provider symbols
 
@@ -495,7 +514,7 @@ demo=examples/efa-connect
 
 #### Check two EC2 workers
 
-For live lookups, the `ghcr.io/changhyuni/efadump:v0.7.0` image includes [AWS CLI v2](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-docker.html). Standalone binaries require `aws` on `PATH`. The v0.6.0 image and the `minimal` build target support offline snapshots. Check the packaged client with `docker run --rm --network=none --entrypoint aws ghcr.io/changhyuni/efadump:v0.7.0 --version`.
+For live lookups, the `ghcr.io/changhyuni/efadump:v0.8.0` image includes [AWS CLI v2](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-docker.html). Standalone binaries require `aws` on `PATH`. The v0.6.0 image and the `minimal` build target support offline snapshots. Check the packaged client with `docker run --rm --network=none --entrypoint aws ghcr.io/changhyuni/efadump:v0.8.0 --version`.
 
 Use a trusted AWS profile or workload role and set the region. Run as an ordinary user. For EKS, verify the current context and choose two running Pods from the failed job on different nodes. Replace the names below. Skip the Kubernetes lookups if you already know the two EC2 instance IDs.
 
@@ -848,7 +867,7 @@ For Lua alone, copy [efadump.lua](../wireshark/efadump.lua) to the personal Lua 
 
 - **No driver events.** Start tracing before registration. A provider cache can satisfy later calls without a new driver registration.
 - **No provider symbols.** Check the mapped library and debug build ID. Use `driver` or the trace hook if the provider was stripped.
-- **Missing records.** Inspect `ring_dropped`, `map_failures`, `orphan_exits`, `bad_metadata` and `stale_calls`. Zero counts cannot rule out missing symbols or work initiated on the device.
+- **Missing records.** Inspect `ring_dropped`, `map_failures`, `orphan_exits`, `bad_metadata` and `stale_calls`. Check [OFI attachment and teardown counts](#inspect-nccl-writes) separately. Zero counts cannot rule out missing symbols or work initiated on the device.
 - **High overhead.** Start with the driver or [limit OFI overhead](#limit-ofi-overhead) using `--ofi-ops mr`.
 
 See [Validation](VALIDATION.md) for the single-node hardware test and [Security](../SECURITY.md) for capture handling.

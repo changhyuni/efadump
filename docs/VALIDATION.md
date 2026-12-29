@@ -4,13 +4,38 @@
 
 ## Test results
 
+### 0.8.0 preview
+
+The native regression test simulates 50,000 unmatched OFI returns during attachment. It checks active and teardown counts, matched calls across phase changes and independent driver accounting. The privileged `TestDriverVerifier/OFIWindow` test attaches uprobes to a private child process on Linux x86-64. It checks one unmatched return in each phase and one matched 64-byte WRITE. This test requires a C compiler and multi-uprobe support.
+
+#### H200 field test
+
+A contributor built [92ac426](https://github.com/changhyuni/efadump/commit/92ac426332eb004316c03bf56a7eb343b9bf1305) with the v0.7.0 features and [PR #26](https://github.com/changhyuni/efadump/pull/26), then ran the binary in a separate v0.6.2 tracer container. The workload used two EFA workers with eight H200 GPUs each. The table shows NCCL bus bandwidth for a 16 GiB all-reduce. Operation tracing covered eight ranks on one worker. Peer tracing ran on both workers.
+
+| Mode | Bus bandwidth (GB/s) | Ring drops |
+| --- | ---: | ---: |
+| Baseline, median of three runs | 487.62 | — |
+| `peers`, median of three runs | 487.17 | 0 |
+| `peers --show-addresses` | 488.54 | 0 |
+| `-i 3 --ofi-ops mr -s0 -B 32768` | 487.68 | 0 |
+| `-i ofi -Q out` | 374.10 | 12% |
+| `-i any` | 295.06 | 31% |
+
+All 2,138 driver registrations paired with releases. Outbound selection attached 20 of 41 OFI functions. Bus bandwidth fell by 23% with outbound probes and 39% with full tracing. Ring drops measure missing trace events. They do not measure network packet loss.
+
+- **Peer lifetimes.** Each worker paired 48 address handles and 80 queue pairs with their destroys. All loss counters were zero. The 48 checked address mappings agreed with independent instance metadata for the instance, interface and card. All 16 cross-worker handles connected matching card indices. Attaching late produced 72 destroys with `unmatched=true`.
+- **Direction.** A scatter run switched the root between ranks 0 and 8. For each direction, the sender's `write` byte count matched the receiver's `write_rx` exactly. Reverse writes were zero.
+- **Capture and replay.** Live and saved captures exercised direction, count, numbering, metadata lengths, hex output, ring sizing, file rotation, skipping, print sampling and stdout piping. Classic pcap replay passed. TShark with the Lua dissector decoded approximately 78,000 frames in 4.6 seconds on macOS.
+
+**Release retest.** This build predates the OFI counter change. Attaching with `--pid` during a busy run reported 8,000–50,000 unmatched returns. Starting with `--comm --wait` reported zero. Repeat both cases with the release binary and the same probe selection. Compare `ofi_attach_orphans`, `ofi_detach_orphans`, `orphan_exits` and `ring_dropped` per PID. Check active misses even if most returns fall in the setup window. See the [write capture example](USAGE.md#inspect-nccl-writes).
+
 ### 0.7.0 preview
 
 [PR #24](https://github.com/changhyuni/efadump/pull/24) passed the [Linux and macOS checks](https://github.com/changhyuni/efadump/actions/runs/52285208450). The verifier loaded the embedded programs and fresh Clang 18 and 19 builds with address collection disabled and enabled. These tests load programs without attaching to an EFA workload. Separate CO-RE tests used Linux 6.12.117 x86-64 BTF.
 
 Native tests simulated successful and failed driver calls, cross-thread cleanup, an unmatched destroy and a full ring. Offline tests checked default address omission, candidate MAC matching against synthetic EC2 inventory, duplicate rejection and partial counter coverage. The synthetic Wireshark extcap capture and replay tests passed.
 
-Live attachment, peer mapping and directional counter checks on EFA workers are pending. Follow the [two-worker test](#validate-peer-lifetimes-and-traffic-direction) to measure loss and overhead. The H200 throughput results below apply to earlier builds.
+The [H200 field test](#h200-field-test) covered live attachment, peer mapping and directional counters on a later main build. Follow the [two-worker test](#validate-peer-lifetimes-and-traffic-direction) to reproduce these checks.
 
 ### 0.6.2 preview
 
@@ -249,7 +274,7 @@ Test DMA-BUF, CUDA memory, device-initiated transfers and container PID visibili
 
 ### Validate peer lifetimes and traffic direction
 
-Run this check on two authorized, isolated EFA workers. The [published 0.6.2 measurements](#062-preview) predate these probes. Record the tested revision, kernel, driver and workload versions.
+Run this check on two authorized, isolated EFA workers. See the [H200 field test](#h200-field-test) for an example. Record the tested revision, kernel, driver and workload versions.
 
 1. Run `efadump peers --demo --json`. Expect two creates and two corresponding destroys without address fields. Repeat with `--show-addresses`. Only AH rows should have a GID and only QP rows should have a local QP number.
 2. Start [peer tracing](USAGE.md#observe-address-handles-and-queue-pairs) before initialization. Begin with a single rank and then select the ranks in one Pod. Confirm the four driver functions attach and inspect per-PID loss diagnostics. Compare observed local device names with `efadump devices`.
