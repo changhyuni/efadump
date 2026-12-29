@@ -4,6 +4,17 @@
 
 ## Test results
 
+### 0.1.0
+
+Release numbering restarted at v0.1.0. The only Go source change since [v0.8.0](https://github.com/changhyuni/efadump/releases/tag/v0.8.0) is the version constant used by the CLI, Wireshark extcap and pcapng writer. The probes, event schema and reader are unchanged. The [H200 measurements](#live-attachment-on-h200) used the v0.8.0 binary. The rebuilt v0.1.0 binary has a different checksum.
+
+To check compatibility, set `OLD_CAPTURE` to the path of the v0.8.0 demo. Both commands should print `1`.
+
+```bash
+./bin/efadump -r "$OLD_CAPTURE" --count 'write retry'
+./bin/efadump -r examples/efadump-demo.pcapng --count 'write retry'
+```
+
 ### 0.8.0
 
 #### Live attachment on H200
