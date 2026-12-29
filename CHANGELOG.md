@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Use `-Q in|out|inout` or the `inbound` and `outbound` filters to select local data requests. Direction also narrows the live OFI probe set. Retried and failed requests can match.
+- Combine tcpdump options such as `-nnvv -s0 -w FILE`. Use `--skip` to omit matches and `--print-sampling` to limit terminal output while saving the full selection.
+- Inspect Wireshark Upper PDU metadata with `-e`, `--lengths`, `-xx` and `-XX`. Existing captures remain readable. The record contains no application payload.
+
 ## 0.7.0 - Preview
 
 - Observe EFA address handle and local queue pair lifetimes with `peers`. Use `--show-addresses` to include GIDs and local QP numbers. An optional EC2 interface snapshot can identify the peer.

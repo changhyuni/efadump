@@ -14,9 +14,9 @@ import (
 
 var errLimit = errors.New("capture limit reached")
 
-const sources = "1. driver  EFA kernel memory registrations (host PID required)\n" +
-	"2. ofi     EFA libfabric provider returns (host PID required)\n" +
-	"3. both    driver + ofi (host PID required)\n" +
+const sources = "1. driver  EFA kernel memory registrations (--pid or --comm)\n" +
+	"2. ofi     EFA libfabric provider returns (--pid or --comm)\n" +
+	"3. both    driver + ofi, alias any (--pid or --comm)\n" +
 	"4. hook    libfabric FI_HOOK=trace log on stdin\n" +
 	"5. demo    synthetic EFA event sequence\n"
 
@@ -27,14 +27,6 @@ func Run(ctx context.Context, args []string, in io.Reader, dst, log io.Writer, u
 		return err
 	}
 	cmd := args[0]
-	switch cmd {
-	case "-D", "--list-interfaces":
-		_, err := fmt.Fprint(dst, sources)
-		return err
-	case "-L", "--list-data-link-types":
-		_, err := fmt.Fprintln(dst, "252 WIRESHARK_UPPER_PDU (efadump/1 JSON event metadata)")
-		return err
-	}
 	if strings.HasPrefix(cmd, "--extcap-") || cmd == "--capture" || cmd == "--fifo" {
 		return extcap(ctx, args, dst, log)
 	}
@@ -63,6 +55,14 @@ func Run(ctx context.Context, args []string, in io.Reader, dst, log io.Writer, u
 	if err := c.prepare(fs, in, o); err != nil {
 		return err
 	}
+	if c.listSources {
+		_, err := fmt.Fprint(dst, sources)
+		return err
+	}
+	if c.listLinks {
+		_, err := fmt.Fprintln(dst, "252 WIRESHARK_UPPER_PDU (efadump/1 JSON event metadata)")
+		return err
+	}
 	defer o.summarize(log)
 	err := withCapture(c.write, o, func() error {
 		var err error
@@ -84,7 +84,7 @@ func Run(ctx context.Context, args []string, in io.Reader, dst, log io.Writer, u
 		return err
 	})
 	if err == nil && o.countOnly {
-		_, err = fmt.Fprintln(dst, o.shown)
+		_, err = fmt.Fprintln(dst, o.skipped+o.shown)
 	}
 	return err
 }

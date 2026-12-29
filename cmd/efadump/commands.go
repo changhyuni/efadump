@@ -42,6 +42,13 @@ const usage = "efadump v" + version.Current + " | EFA event metadata, UTC\n" + `
                    [--sum] [--fields NAMES | --directions] [--nonzero] [--gb-per-sec]
 
 Select:
+  -D, --list-interfaces   list sources. Use efadump devices for physical NICs
+  -i, --interface SOURCE  source name or number. any selects driver + ofi
+  -L, --list-data-link-types  show the capture link type
+  -y, --linktype TYPE     WIRESHARK_UPPER_PDU or 252
+  -s, --snapshot-length N complete metadata only, use 0 or at least 65535
+  -Q, --direction DIR     in (read/recv/trecv), out (write/send/tsend), inout (all)
+                          Local data requests include retries and errors.
   --comm NAME           exact task name, use --wait [--wait-timeout 30s] for startup
   --cgroup PATH         exact v2 path, --expect-pids N waits for N names with --wait
   --cgroup-prefix PATH  cgroup v2 subtree including its root
@@ -49,9 +56,10 @@ Select:
   --ofi-ops LIST        OFI operations to attach (default all). Use mr for registrations.
                         Data probes can reduce throughput and drop trace events.
   --pid HOST_PID        up to 16 explicit live PIDs, one PID for a hook
-  -B KiB                per-PID live ring, power of two from 4 to 262144 (4096 default)
-  --duration TIME       live window, 0 until interrupted or PID exits
-  -c N                  stop after N matching events
+  -B, --buffer-size KiB per-PID live ring, power of two from 4 to 262144 (4096 default)
+  --duration TIME       live window (10s), 0 until interrupted or PID exits
+  --skip N              skip the first N matches before saving or printing
+  -c N                  stop after N further matches
   -F FILE               read one filter, # starts a comment
   --min-bytes N         legacy size threshold, always keep errors/retries
   --errors              keep only errors and retryable returns
@@ -64,14 +72,18 @@ Display:
   -q | -v/-vv/-vvv      brief or expanded text, -vv includes full verifier errors
   -t/-tt/-ttt/-tttt/-ttttt  none, epoch, previous delta, date, first delta
   --nano | --micro      timestamp display precision
-  -# | --number         number displayed events
+  -# | --number         show original match numbers
+  -e, --lengths         show link type and Upper PDU lengths, respectively
   -A/-x/-X              normalized metadata in ASCII, hex, or both
-  -n/-nn -l -U          numeric output and immediate writes are the default
+  -xx/-XX               include the normalized Wireshark Upper PDU header
+  -n/-nn -l -U -p       numeric output, immediate writes, no promiscuous mode
+                        --packet-buffered --immediate-mode --no-promiscuous-mode
   --mr-summary          driver lifetime and registration path totals on stderr
 
 Save:
   -w FILE               new pcapng file, - for stdout
   --print               also print events while saving to a named file
+  --print-sampling N    print every Nth match, save all selected events
   -C SIZE [-W N]        size rotation, decimal MB unless a unit is specified
   -G SEC [-W N]         rotate by event time, stop after N time slices
 
@@ -79,10 +91,11 @@ Filters (quote the expression after all options):
   Group with (), then not, and, or. Adjacent terms imply and.
   pid tid bytes len rc cq_err prov_errno call_ns call   = != < <= > >=  (1MiB, 3us)
   op source provider status hmem remote tag    = !=
-  write read send recv mr cq retry error driver ofi hook dmabuf incomplete
+  write read send recv mr cq retry error inbound outbound driver ofi hook dmabuf incomplete
 
 Examples:
-  efadump -i demo -nn -c 2 'write and bytes >= 1MiB'
+  efadump -nnvv -i demo -Q out -c 2 'write and bytes >= 1MiB'
+  efadump -i both --pid 1234 --ofi-ops mr -nn -s0 -w job.pcapng
   efadump -r job.pcapng -tttt 'pid 4242 and (retry or error)'
   efadump -i demo -w - | wireshark -k -i -
   efadump trace --pid 1234 --layer driver --mr-summary

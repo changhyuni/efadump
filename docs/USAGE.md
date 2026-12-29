@@ -57,6 +57,37 @@ DEMO 00:00:00.000021 4242 WRITE 1048576B accepted
 
 The first WRITE returned `-11`. The provider accepted a second WRITE 21 microseconds later. Two calls of the same size can belong to different requests. Remote completion requires separate evidence.
 
+### tcpdump options
+
+One row represents a host event. A WRITE can appear twice if the caller retries it. The capture cannot show individual SRD packets, TCP ports or application data.
+
+Try these commands from the source tree or an unpacked archive. Use a fresh output path for each run.
+
+```bash
+./bin/efadump -nnvv -i demo -Q out -c 2 'write'
+./bin/efadump -i demo -nn -s0 -U -w job.pcapng
+./bin/efadump -nn -tttt -r job.pcapng 'retry or error'
+./bin/efadump -r examples/sockets-loopback.pcapng -Q in -qt
+```
+
+The first command prints a retry and an accepted WRITE. The last prints a posted RECV and a READ from the sockets fixture. No command needs a live probe.
+
+| [tcpdump option](https://www.tcpdump.org/manpages/tcpdump.1.html) | Meaning in efadump |
+| --- | --- |
+| `-D`, `--list-interfaces` | List event sources. Use `efadump devices` for physical EFA NICs. |
+| `-i`, `--interface` | Choose a source by name or number. Live capture requires `--pid` or `--comm`. |
+| `-L`, `--list-data-link-types` | Show the link type. Works with `-i` before attaching. |
+| `-y`, `--linktype` | Select `WIRESHARK_UPPER_PDU` or `252`. |
+| `-B`, `--buffer-size` | Set the live ring size in KiB per PID. |
+| `-s`, `--snapshot-length` | Use `-s 0` for complete metadata. Values of 65535 or larger cover the full record. Smaller positive values could truncate JSON and are rejected. |
+| `-Q`, `--direction` | Select the local data direction. `in` includes READ, RECV and TRECV. `out` includes WRITE, SEND and TSEND. The default `inout` includes every operation, including MR and CQ. |
+| `-p`, `--no-promiscuous-mode` | efadump never enables promiscuous mode. |
+| `-l`, `-U`, `--packet-buffered`, `--immediate-mode` | Output already goes directly to the destination without an extra user-space buffer. |
+
+Combine short flags as in `-nnvvc2`. Put options before the expression. Use `--` to mark the end of the options. Live capture defaults to ten seconds. Use `--duration 0` to keep tracing until a limit, process exit or interruption.
+
+**Direction describes the requested data movement.** A posted receive, failed call or retry can match. A remote write into local memory may have no matching local call. For actual port traffic use `efadump counters --all-efa --directions`. Use `-Q in` or `-Q out` with OFI, hook, demo or saved events. A driver-only capture contains registrations. During live capture the direction narrows [OFI probe selection](#limit-ofi-overhead) before attachment.
+
 ### Choose a source
 
 Run `./bin/efadump -D` to list sources. Pass a name or its number to `-i`. Run `-L` separately to show the capture link type.
@@ -69,7 +100,7 @@ Run `./bin/efadump -D` to list sources. Pass a name or its number to `-i`. Run `
 | `4 hook` | Libfabric trace lines and completion queue (CQ) entries | A workload started with the trace hook |
 | `5 demo` | Six synthetic events | CLI only |
 
-`-i any` selects both live layers for the selected PIDs. The equivalent subcommand is `trace --layer both`. Without a layer, `trace` defaults to `driver`.
+`-i any` selects both live layers for the selected PIDs. The equivalent subcommand is `trace --layer both`. Without a layer, `trace` defaults to `driver`. For low-overhead registration tracing use `-i driver` or `-i both --ofi-ops mr`. Unrestricted OFI tracing can reduce workload throughput.
 
 ### List EFA devices
 
@@ -634,6 +665,8 @@ Place options before a quoted expression. Parentheses group terms. The remaining
 
 **Shortcuts.** Operation names, source names and statuses work as standalone terms. Examples include `send`, `trecv`, `cq_err`, `driver`, `accepted` and `retry`. The flags `synthetic`, `dmabuf` and `incomplete` also work alone.
 
+Use `inbound` and `outbound` in expressions for the two data directions. For example, `outbound and (retry or error)` selects failed or retried writes and sends. Neither term matches MR or CQ events. A separate `-Q` restriction applies to the entire expression.
+
 ```bash
 printf '%s\n' 'write and (retry or error) # failed submissions' > failures.filter
 ./bin/efadump -r job.pcapng -F failures.filter --json
@@ -658,7 +691,18 @@ printf '%s\n' job.pcapng examples/sockets-loopback.pcapng > paths.txt
 | `-w FILE` | Create a new pcapng file with mode 0600 subject to umask. `--pcapng` is an alias. |
 | `-w -` | Stream binary pcapng to stdout. Diagnostics stay on stderr. |
 | `--print` | Display text or JSON while saving to a named file. |
+| `--print-sampling N` | Display matches N, 2N and so on. With a named file this enables printing and saves all selected events. |
+| `--skip N` | Skip the first N matches before writing or printing. The `-c` limit starts after the skip. |
 | `convert` | Read efadump event JSON Lines from stdin. Reject unknown fields. Diagnostic reports and counter rows have separate schemas. |
+
+With `-w`, text flags such as `-vv` do not add text to the file. Use `--print` or `--print-sampling` with a named file to see rows. Sampling reduces display work only. All selected probes still run.
+
+```bash
+./bin/efadump -i demo --skip 1 -c 3 -# --print-sampling 2 -w subset.pcapng
+./bin/efadump -r subset.pcapng --count
+```
+
+This prints matches 2 and 4, saves 2 through 4 and reports 3 on replay. Numbering, sampling and `--count` include skipped matches in the original stream. They continue across files in a `-V` list. The stderr summary reports `shown` after skipping and `printed` when sampling.
 
 Replay uses the embedded event timestamp and preserves input order. It accepts `efadump/1` events on Wireshark Upper PDU link type 252. The pcapng reader requires enhanced packet blocks and limits each block to 1 MiB. Ethernet captures and packet filters such as `host` and `port` are outside this format.
 
@@ -680,11 +724,13 @@ Choose one rotation mode and a named file. Rotation creates the first file on th
 | --- | --- |
 | `--json` or `--count` | Print JSON Lines or the match count alone. |
 | `-q` or `-v` through `-vvv` | Print a short row or add timestamps, flags, call duration and schema details. |
-| `-#` or `--number` | Number displayed rows. |
+| `-#` or `--number` | Show the match number before skipping and sampling. |
 | `-t`, `-tt` | Hide timestamps or print Unix time. |
 | `-ttt`, `-tttt`, `-ttttt` | Show the interval since the previous row, UTC date and time, or elapsed time since the first row. |
 | `--nano` or `--micro` | Set display precision. Hook timestamps retain their original second precision. |
 | `-A`, `-x`, `-X` | Show normalized event JSON in ASCII, hexadecimal or both. |
+| `-e`, `--lengths` | Show the link type and the captured and original Upper PDU lengths respectively. Use `bytes` for the requested data size. |
+| `-xx`, `-XX` | Include the Upper PDU header, rebuilt from validated fields. Original free-form headers and comments are excluded. |
 | `-n`, `-nn`, `-l`, `-U` | Accept tcpdump conventions for numeric output and immediate writes. These are already the defaults. |
 
 ### Interpret the fields

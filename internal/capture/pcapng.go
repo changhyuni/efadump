@@ -167,14 +167,16 @@ func validEvent(e trace.Event) bool {
 	return e.MR == "" || tagPattern.MatchString(e.MR)
 }
 
-func (w captureWriter) event(e trace.Event) error {
+// Rebuild the entire Upper PDU from allowlisted fields. In particular, -XX
+// must never forward untrusted input TLVs, extra JSON or free-form comments.
+func eventPDU(e trace.Event) ([]byte, string, error) {
 	if !validEvent(e) {
-		return errors.New("unsupported event fields or timestamp")
+		return nil, "", errors.New("unsupported event fields or timestamp")
 	}
 	e.At = e.At.UTC()
 	payload, err := json.Marshal(packetEvent{captureFormat, e})
 	if err != nil {
-		return err
+		return nil, "", err
 	}
 	label := "EFA"
 	if e.Provider != "efa" && e.Provider != "efa-direct" {
@@ -187,7 +189,15 @@ func (w captureWriter) event(e trace.Event) error {
 	p = append(p, 0, 0, 0, 0)
 	p = append(p, payload...)
 	if len(p) > snapLen {
-		return errors.New("event exceeds capture snap length")
+		return nil, "", errors.New("event exceeds capture snap length")
+	}
+	return p, info, nil
+}
+
+func (w captureWriter) event(e trace.Event) error {
+	p, info, err := eventPDU(e)
+	if err != nil {
+		return err
 	}
 	// Enhanced Packet Block lengths describe the metadata PDU, not RDMA bytes.
 	ns := uint64(e.At.UnixNano())

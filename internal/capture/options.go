@@ -15,18 +15,38 @@ import (
 type options struct {
 	mode, source, read, list, write, provider, expressionFile string
 	ofiOps                                                    string
-	size, precision                                           string
+	size, precision, direction, linkType                      string
+	snapshot                                                  uint
+	listSources, listLinks                                    bool
 	target                                                    trace.Target
 	duration                                                  time.Duration
 	seconds, files                                            int
-	summary, hex, ascii, both, micro                          bool
+	summary, ascii, micro                                     bool
+	hex, both                                                 int
 }
 
 func (c *options) flags(f *flag.FlagSet, o *output) {
 	c.target.Flags(f)
 	c.target.TaskFlags(f)
 	f.StringVar(&c.ofiOps, "ofi-ops", "", "comma-separated OFI operations to attach")
-	f.IntVar(&c.target.BufferKiB, "B", 4096, "live ring buffer in KiB")
+	for _, name := range []string{"B", "buffer-size"} {
+		f.IntVar(&c.target.BufferKiB, name, 4096, "live ring buffer in KiB")
+	}
+	for _, name := range []string{"D", "list-interfaces"} {
+		f.BoolVar(&c.listSources, name, false, "list event sources")
+	}
+	for _, name := range []string{"L", "list-data-link-types"} {
+		f.BoolVar(&c.listLinks, name, false, "list capture link types")
+	}
+	for _, name := range []string{"Q", "direction"} {
+		f.StringVar(&c.direction, name, "inout", "local data direction: in, out or inout")
+	}
+	for _, name := range []string{"s", "snapshot-length"} {
+		f.UintVar(&c.snapshot, name, 0, "full metadata records only")
+	}
+	for _, name := range []string{"y", "linktype"} {
+		f.StringVar(&c.linkType, name, "WIRESHARK_UPPER_PDU", "capture link type")
+	}
 	for _, name := range []string{"i", "interface"} {
 		f.StringVar(&c.source, name, "", "event source, see -D")
 	}
@@ -43,6 +63,8 @@ func (c *options) flags(f *flag.FlagSet, o *output) {
 	f.IntVar(&c.seconds, "G", 0, "rotate by event seconds")
 	f.IntVar(&c.files, "W", 0, "number of rotated files")
 	f.Uint64Var(&o.limit, "c", 0, "match limit")
+	f.Uint64Var(&o.skip, "skip", 0, "skip first N matches before writing or printing")
+	f.Uint64Var(&o.sample, "print-sampling", 0, "print every Nth match")
 	f.Uint64Var(&o.min, "min-bytes", 0, "minimum size (retains failures)")
 	f.BoolVar(&o.errorsOnly, "errors", false, "errors and retries")
 	f.BoolVar(&o.json, "json", false, "JSON Lines")
@@ -53,15 +75,17 @@ func (c *options) flags(f *flag.FlagSet, o *output) {
 	for _, name := range []string{"#", "number"} {
 		f.BoolVar(&o.number, name, false, "number rows")
 	}
-	f.BoolVar(&c.hex, "x", false, "hex metadata")
+	f.BoolVar(&o.linkHeader, "e", false, "show Upper PDU link information")
+	f.BoolVar(&o.lengths, "lengths", false, "show Upper PDU captured and original lengths")
+	f.BoolFunc("x", "hex metadata", func(string) error { c.hex++; return nil })
 	f.BoolVar(&c.ascii, "A", false, "ASCII metadata")
-	f.BoolVar(&c.both, "X", false, "hex and ASCII metadata")
+	f.BoolFunc("X", "hex and ASCII metadata", func(string) error { c.both++; return nil })
 	f.BoolVar(&o.nano, "nano", false, "nanosecond display")
 	f.BoolVar(&c.micro, "micro", false, "microsecond display")
 	f.StringVar(&c.precision, "time-stamp-precision", "", "micro or nano")
 	f.BoolFunc("v", "verbose", func(string) error { o.verbose++; return nil })
 	f.BoolFunc("t", "timestamp format", func(string) error { o.ts++; return nil })
-	for _, name := range []string{"n", "U", "l"} {
+	for _, name := range []string{"n", "U", "l", "p", "no-promiscuous-mode", "packet-buffered", "immediate-mode"} {
 		f.Bool(name, false, "already enabled")
 	}
 }
@@ -154,11 +178,32 @@ func (c *options) prepare(f *flag.FlagSet, in io.Reader, o *output) error {
 		case "5", "demo":
 			c.mode = "demo"
 		default:
-			return errors.New("unknown source, see -D")
+			return errors.New("unknown source, see -D for event sources or use efadump devices for NICs")
 		}
+	}
+	if !strings.EqualFold(c.linkType, "WIRESHARK_UPPER_PDU") && c.linkType != "252" {
+		return errors.New("-y supports WIRESHARK_UPPER_PDU (252) only, see -L")
+	}
+	if c.snapshot != 0 && c.snapshot < snapLen {
+		return errors.New("efadump requires complete metadata records, use -s 0 or a snapshot length of at least 65535")
+	}
+	if c.listSources || c.listLinks {
+		if c.listSources && c.listLinks || c.write != "" || c.read != "" || c.list != "" || len(args) != 0 || c.expressionFile != "" {
+			return errors.New("use -D or -L without capture files or filters")
+		}
+		return nil
 	}
 	if c.mode == "" {
 		c.mode = "trace"
+	}
+	switch c.direction {
+	case "inout":
+	case "in", "out":
+		if c.mode == "trace" && c.target.Layer == "driver" {
+			return errors.New("-Q in or out requires data operations, use -i ofi or -i both, or omit -Q for driver registrations")
+		}
+	default:
+		return errors.New("-Q expects in, out or inout")
 	}
 	if c.target.PID < 0 || c.target.PID > 1<<31-1 {
 		return errors.New("invalid PID")
@@ -187,7 +232,7 @@ func (c *options) prepare(f *flag.FlagSet, in io.Reader, o *output) error {
 			return errors.New("unknown --layer")
 		}
 	} else {
-		if set["comm"] || set["cgroup"] || set["cgroup-prefix"] || set["pod-uid"] || set["wait"] || len(c.target.Additional) > 0 || set["B"] || set["layer"] || set["duration"] || set["lib"] || set["symbols"] {
+		if set["comm"] || set["cgroup"] || set["cgroup-prefix"] || set["pod-uid"] || set["wait"] || len(c.target.Additional) > 0 || set["B"] || set["buffer-size"] || set["layer"] || set["duration"] || set["lib"] || set["symbols"] {
 			return errors.New("live capture options require a live source")
 		}
 		if set["pid"] && c.mode != "hook" {
@@ -205,6 +250,14 @@ func (c *options) prepare(f *flag.FlagSet, in io.Reader, o *output) error {
 	}
 	if set["c"] && o.limit == 0 {
 		return errors.New("-c must be positive")
+	}
+	if set["print-sampling"] {
+		if o.sample == 0 || o.countOnly || c.write == "-" {
+			return errors.New("--print-sampling needs a positive interval and text or JSON output, without --count or -w -")
+		}
+		if c.write != "" {
+			o.tee = true
+		}
 	}
 	if c.summary {
 		o.regions = &mrStats{}
@@ -262,7 +315,8 @@ func (c *options) prepare(f *flag.FlagSet, in io.Reader, o *output) error {
 	if err != nil {
 		return err
 	}
-	if c.summary && o.filter != nil {
+	o.filter = withDirection(o.filter, c.direction)
+	if c.summary && expr != "" {
 		o.regions.process, err = projectFilter(expr, processOnly)
 		if err != nil {
 			return err
@@ -273,7 +327,7 @@ func (c *options) prepare(f *flag.FlagSet, in io.Reader, o *output) error {
 		if err != nil {
 			return err
 		}
-		return c.target.SelectOFI(c.ofiOps, f)
+		return c.target.SelectOFI(c.ofiOps, withDirection(f, c.direction))
 	}
 	return nil
 }
@@ -294,7 +348,11 @@ func (c *options) display(o *output) error {
 	if o.nano && c.micro {
 		return errors.New("choose a single timestamp precision")
 	}
-	for key, enabled := range map[string]bool{"x": c.hex, "X": c.both, "A": c.ascii} {
+	if c.hex > 2 || c.both > 2 {
+		return errors.New("use -x, -xx, -X or -XX")
+	}
+	o.dumpHeader = c.hex == 2 || c.both == 2
+	for key, enabled := range map[string]bool{"x": c.hex > 0, "X": c.both > 0, "A": c.ascii} {
 		if enabled {
 			if o.dump != "" {
 				return errors.New("choose -A, -x or -X")
@@ -311,9 +369,9 @@ func (c *options) display(o *output) error {
 	if c.write != "" && o.json && !o.tee {
 		return errors.New("use --print with --json and a named -w file")
 	}
-	text := o.number || o.quiet || o.dump != "" || o.ts > 0 || o.verbose > 0 || o.nano || c.micro
-	if text && (o.json || o.countOnly || (c.write != "" && !o.tee)) {
-		return errors.New("text flags require text output, use --print with a named -w file")
+	text := o.number || o.quiet || o.dump != "" || o.ts > 0 || o.verbose > 0 || o.nano || c.micro || o.lengths || o.linkHeader
+	if text && (o.json || o.countOnly) {
+		return errors.New("text flags require text output")
 	}
 	return nil
 }
