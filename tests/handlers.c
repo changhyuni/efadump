@@ -69,12 +69,21 @@ int main(void){
     cookie=DMABUF;ctx.ax=(__u64)-12;k_enter(&ctx);k_leave(&ctx);
     assert(seen[2].rc==-12 && !seen[2].mr_tag);
     assert(seen[2].bits==(ACCESS_OK|REMOTE_R|LEN_OK|IS_DMABUF));
+    // A running rank may hit a return-only link many times during setup.
+    assert(ofi_phase==OFI_ATTACHING);
+    cookie=WRITE;
+    for(int i=0;i<50000;i++) u_leave(&ctx);
+    assert(stats[OFI_ATTACH_ORPHAN]==50000 && !stats[ORPHAN_EXIT] && nseen==3);
+    // In a combined trace a missing driver entry still counts immediately.
+    cookie=DEREG;k_leave(&ctx);
+    assert(stats[ORPHAN_EXIT]==1 && stats[OFI_ATTACH_ORPHAN]==50000);
     cookie=WRITE;ctx.dx=1024;u_enter(&ctx);
+    ofi_phase=OFI_ACTIVE;
     cookie=WRITE|(VECTOR<<8);ctx.dx=0;u_enter(&ctx);ctx.ax=(__u64)-11;u_leave(&ctx);
     assert(nseen==3);
     cookie=WRITE;u_leave(&ctx);
     assert(nseen==4 && seen[3].bytes==1024 && seen[3].rc==-11);
-    u_leave(&ctx);assert(stats[ORPHAN_EXIT]==1);
+    u_leave(&ctx);assert(stats[ORPHAN_EXIT]==2);
     // reg can call regattr. Only the outer MR operation should reach userspace.
     cookie=MR;ctx.dx=65536;u_enter(&ctx);
     cookie=MR|(ATTRIBUTE<<8);ctx.dx=0;u_enter(&ctx);ctx.ax=0;u_leave(&ctx);
@@ -82,6 +91,11 @@ int main(void){
     cookie=MR;u_leave(&ctx);
     assert(nseen==5 && seen[4].op==MR && seen[4].bytes==65536 && !seen[4].rc);
     overflow=1;u_enter(&ctx);u_leave(&ctx);assert(stats[RING_OVERFLOW]==1);
+    overflow=0;u_enter(&ctx);
+    ofi_phase=OFI_DETACHING;
+    u_leave(&ctx);assert(nseen==6);
+    u_leave(&ctx);assert(stats[OFI_DETACH_ORPHAN]==1 && stats[ORPHAN_EXIT]==2);
+    assert(stats[OFI_ATTACH_ORPHAN]==50000 && stats[RING_OVERFLOW]==1);
     puts("native probe handlers: PASS");
     return 0;
 }
