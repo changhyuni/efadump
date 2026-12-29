@@ -17,6 +17,8 @@ type output struct {
 	dst                                                   io.Writer
 	filter                                                predicate
 	json, errorsOnly, countOnly, tee, number, quiet, nano bool
+	linkHeader, lengths, dumpHeader                       bool
+	skip, skipped, sample, printed                        uint64
 	dump                                                  string
 	verbose, ts                                           int
 	first, previous                                       time.Time
@@ -24,6 +26,11 @@ type output struct {
 }
 
 func (o *output) emit(e trace.Event) error {
+	return o.emitRecord(e, 0)
+}
+
+// Readers supply the validated record length, never the raw input bytes.
+func (o *output) emitRecord(e trace.Event, recordLen uint32) error {
 	if o.regions != nil {
 		o.regions.observe(e)
 	}
@@ -44,20 +51,26 @@ func (o *output) emit(e trace.Event) error {
 	if o.filter != nil && !o.filter(e) {
 		return nil
 	}
+	if o.skipped < o.skip {
+		o.skipped++
+		return nil
+	}
 	if o.capture != nil {
 		if err := o.capture.event(e); err != nil {
 			return err
 		}
 	}
 	o.shown++
-	if !o.countOnly && (o.capture == nil || o.tee) {
+	// Preserve the original match ordinal across skips, sampling and files.
+	if !o.countOnly && (o.capture == nil || o.tee) && (o.sample == 0 || (o.skipped+o.shown)%o.sample == 0) {
 		if o.json {
 			if err := json.NewEncoder(o.dst).Encode(e); err != nil {
 				return err
 			}
-		} else if err := o.printEvent(e); err != nil {
+		} else if err := o.printEvent(e, recordLen); err != nil {
 			return err
 		}
+		o.printed++
 	}
 	if o.limit > 0 && o.shown >= o.limit {
 		return errLimit
@@ -65,7 +78,7 @@ func (o *output) emit(e trace.Event) error {
 	return nil
 }
 
-func (o *output) printEvent(e trace.Event) error {
+func (o *output) printEvent(e trace.Event, recordLen uint32) error {
 	b := "?"
 	if e.Bytes != nil {
 		b = fmt.Sprint(*e.Bytes)
@@ -79,6 +92,24 @@ func (o *output) printEvent(e trace.Event) error {
 	if o.quiet {
 		row = fmt.Sprintf("%d %s %sB %s", e.PID, e.Op, b, e.Status)
 	}
+	var pdu []byte
+	if o.dumpHeader || (o.lengths && recordLen == 0) {
+		var err error
+		pdu, _, err = eventPDU(e)
+		if err != nil {
+			return err
+		}
+		if recordLen == 0 {
+			recordLen = uint32(len(pdu))
+		}
+	}
+	if o.linkHeader {
+		row = "WIRESHARK_UPPER_PDU (252) " + row
+	}
+	if o.lengths {
+		// Truncated input is rejected by both readers.
+		row = fmt.Sprintf("caplen %d len %d %s", recordLen, recordLen, row)
+	}
 	if ts != "" {
 		row = ts + " " + row
 	}
@@ -86,7 +117,7 @@ func (o *output) printEvent(e trace.Event) error {
 		row = "DEMO " + row
 	}
 	if o.number {
-		row = fmt.Sprintf("%6d  %s", o.shown, row)
+		row = fmt.Sprintf("%6d  %s", o.skipped+o.shown, row)
 	}
 	if !o.quiet {
 		if e.RC != nil && *e.RC != 0 {
@@ -142,7 +173,7 @@ func (o *output) printEvent(e trace.Event) error {
 		return err
 	}
 	if o.dump != "" {
-		return o.dumpEvent(e)
+		return o.dumpEvent(e, pdu)
 	}
 	return nil
 }
@@ -151,5 +182,12 @@ func (o *output) summarize(dst io.Writer) {
 	if o.regions != nil {
 		o.regions.report(dst)
 	}
-	fmt.Fprintf(dst, "events=%d shown=%d retry=%d errors=%d incomplete=%d\n", o.seen, o.shown, o.retries, o.failed, o.partial)
+	fmt.Fprintf(dst, "events=%d shown=%d retry=%d errors=%d incomplete=%d", o.seen, o.shown, o.retries, o.failed, o.partial)
+	if o.skip > 0 {
+		fmt.Fprintf(dst, " skipped=%d", o.skipped)
+	}
+	if o.sample > 0 {
+		fmt.Fprintf(dst, " printed=%d", o.printed)
+	}
+	fmt.Fprintln(dst)
 }

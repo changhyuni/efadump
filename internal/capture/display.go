@@ -51,10 +51,16 @@ func (o *output) timestamp(e trace.Event) string {
 }
 
 // All dump modes are limited to the same typed metadata as --json.
-func (o *output) dumpEvent(e trace.Event) error {
-	data, err := json.Marshal(e)
-	if err != nil {
-		return err
+func (o *output) dumpEvent(e trace.Event, data []byte) error {
+	label := "event metadata"
+	if o.dumpHeader {
+		label = "normalized Upper PDU"
+	} else {
+		var err error
+		data, err = json.Marshal(e)
+		if err != nil {
+			return err
+		}
 	}
 	var text string
 	switch o.dump {
@@ -72,6 +78,6 @@ func (o *output) dumpEvent(e trace.Event) error {
 		}
 		text = b.String()
 	}
-	_, err = fmt.Fprintf(o.dst, "  [event metadata]\n%s\n", text)
+	_, err := fmt.Fprintf(o.dst, "  [%s]\n%s\n", label, text)
 	return err
 }

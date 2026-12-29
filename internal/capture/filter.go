@@ -18,6 +18,29 @@ import (
 
 // Compile a bounded, metadata-only expression once, before opening any capture.
 type predicate func(trace.Event) bool
+
+// Direction describes the data requested by the local call, even on retry.
+// MR access flags and CQ entries cannot establish a data direction.
+func dataDirection(op string) string {
+	switch op {
+	case "READ", "RECV", "TRECV":
+		return "in"
+	case "WRITE", "SEND", "TSEND":
+		return "out"
+	}
+	return ""
+}
+
+// Apply the same restriction to the live probe set and to delivered events.
+func withDirection(f predicate, direction string) predicate {
+	if direction == "inout" {
+		return f
+	}
+	return func(e trace.Event) bool {
+		return dataDirection(e.Op) == direction && (f == nil || f(e))
+	}
+}
+
 type projection uint8
 
 const (
@@ -133,7 +156,7 @@ func (p *parser) unary() (predicate, error) {
 	// Under an odd number of negations an unknown atom must be false
 	// to keep its negation possible. This also handles nested AND/OR.
 	knownProbe := key == "source" || key == "op" || key == "driver" || key == "ofi" || key == "hook" ||
-		trace.KnownOp(strings.ToUpper(key))
+		key == "inbound" || key == "outbound" || trace.KnownOp(strings.ToUpper(key))
 	if key == "mr" && (isComparison(p.peek()) || tagPattern.MatchString(p.peek())) ||
 		key == "cq_err" && (isComparison(p.peek()) || startsNumber(p.peek())) {
 		knownProbe = false // Tag and error-code comparisons need event metadata.
@@ -148,6 +171,10 @@ func (p *parser) unary() (predicate, error) {
 
 func (p *parser) atom(key string) (predicate, error) {
 	switch key {
+	case "inbound", "outbound":
+		return withDirection(nil, strings.TrimSuffix(key, "bound")), nil
+	case "host", "port", "net", "src", "dst", "ip", "ip6", "tcp", "udp", "ether":
+		return nil, fmt.Errorf("%q is a packet filter, use event fields such as pid, op, bytes or inbound/outbound", key)
 	case "dmabuf":
 		return func(e trace.Event) bool { return e.DMABuf }, nil
 	case "incomplete":

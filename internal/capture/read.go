@@ -102,7 +102,7 @@ func readClassic(r io.Reader, order binary.ByteOrder, o *output) error {
 		if err != nil {
 			return fmt.Errorf("pcap record %d: %w", i, err)
 		}
-		if err = o.emit(ev); err != nil {
+		if err = o.emitRecord(ev, n); err != nil {
 			return err
 		}
 	}
@@ -186,7 +186,7 @@ func readNG(r io.Reader, o *output) error {
 			if err != nil {
 				return fmt.Errorf("pcapng block %d: %w", index, err)
 			}
-			if err = o.emit(ev); err != nil {
+			if err = o.emitRecord(ev, size); err != nil {
 				return err
 			}
 		case 2, 3:
