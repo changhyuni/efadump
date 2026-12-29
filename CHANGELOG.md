@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+## 0.1.0
+
+efadump v0.1.0 starts a new release sequence with the same tracing and replay behavior as v0.8.0. The previous tags and downloads remain available. Existing captures require no conversion.
+
+- Trace EFA memory registrations and libfabric calls on Linux x86-64. Use `peers` for address handles and queue pairs, and `counters --directions` for port traffic.
+- Save events to pcapng, inspect them in Wireshark and replay them on Linux or macOS. Try `efadump -i demo -Q out -c 2 'write'` without EFA hardware.
+- For NCCL registrations, start with `-i both --ofi-ops mr`. For data probes, sample one rank for five seconds and [check ring drops](https://github.com/changhyuni/efadump/blob/v0.1.0/docs/USAGE.md#interpret-ofi-counters) before interpreting totals.
+
+**Install v0.1.0 explicitly.** Go ranks the earlier v0.8.0 tag higher. Download an archive below and verify it with `SHA256SUMS`, or use one of these commands.
+
+```sh
+go install github.com/changhyuni/efadump/cmd/efadump@v0.1.0
+docker pull ghcr.io/changhyuni/efadump:v0.1.0
+```
+
+The [H200 field results](https://github.com/changhyuni/efadump/blob/v0.1.0/docs/VALIDATION.md#live-attachment-on-h200) apply to v0.8.0. This release updates the version reported by the CLI, extcap and pcapng writer. Probe code and the event schema are unchanged.
+
 ## 0.8.0
 
 - Use `-Q in|out|inout` or the `inbound` and `outbound` filters to select local data requests. Direction also narrows the live OFI probe set. Retried and failed requests can match.
