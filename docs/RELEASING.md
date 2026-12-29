@@ -70,6 +70,12 @@ cd efadump_0.8.0_linux_amd64
 
 Expect the proposed version, one retry and four CQ entries. Mark experimental builds as pre-releases. Select **Publish release** and verify the public downloads.
 
+## Promote a verified pre-release
+
+Record the tested version, checksums, live results and remaining limitations in a documentation PR. Once it merges, edit the existing GitHub release. Update the notes and link to the retest on the documentation branch or its merged commit. Clear the pre-release flag and select the latest release when appropriate.
+
+Keep the original tag, assets and image. Verify the public release status, target commit, asset hashes and image digest after promotion. Bundled documentation reflects the original build.
+
 ## Container image
 
 Published GitHub releases trigger the [image workflow](https://github.com/changhyuni/efadump/actions/workflows/image.yml). It verifies the Linux archive checksum, checks the packaged version and pushes the version tag to `ghcr.io/changhyuni/efadump`. A draft does not push an image. Verify the package visibility and digest after publication. No floating tag is updated.

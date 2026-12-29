@@ -6,10 +6,10 @@
 
 Live capture runs on Linux x86-64. Replay, conversion, filtering and log analysis also run on macOS with Intel or Apple Silicon. You can open the [sample capture](../examples/efadump-demo.pcapng) directly in Wireshark on any supported desktop.
 
-**With Go 1.23 or later.** The development build embeds the Linux x86-64 CO-RE objects and the Kubernetes placement helper. It needs no Clang installation or local BPF headers. Pin a reviewed commit in place of `main` for reproducible installs.
+**With Go 1.23 or later.** Install the tagged release for a reproducible version. It embeds the Linux x86-64 CO-RE objects and the Kubernetes placement helper. It needs no Clang installation or local BPF headers.
 
 ```bash
-go install github.com/changhyuni/efadump/cmd/efadump@main
+go install github.com/changhyuni/efadump/cmd/efadump@v0.8.0
 efadump -i demo --count 'write and retry'
 ```
 
@@ -27,7 +27,7 @@ make install PREFIX="$HOME/.local"
 
 The last step installs `efadump` and its [manual](efadump.1) for the current user. The examples below use the local binary so they also work without installation.
 
-**From a release archive.** Download the archive and `SHA256SUMS` from the [v0.8.0 preview](https://github.com/changhyuni/efadump/releases/tag/v0.8.0). Verify the checksum before extracting the archive.
+**From a release archive.** Download the archive and `SHA256SUMS` from the [v0.8.0 release](https://github.com/changhyuni/efadump/releases/tag/v0.8.0). Verify the checksum before extracting the archive.
 
 ```bash
 name=efadump_0.8.0_linux_amd64
@@ -208,7 +208,29 @@ Inspect the lengths before choosing a threshold. In the [H200 field test](VALIDA
 sudo ./bin/efadump -r nccl-writes.pcapng --count 'write and len >= 128KiB'
 ```
 
-When attaching to a busy rank, read the per-PID counters on stderr. `ofi_attach_orphans` and `ofi_detach_orphans` count returns without a matching entry during setup and teardown. The return probe attaches first and detaches last. `orphan_exits` counts unmatched OFI returns while both probes are active and all unmatched driver returns. A call that started during setup can return after activation and still count there. `ring_dropped` reports ring buffer loss separately.
+### Interpret OFI counters
+
+For a quick live check, start with one rank for about five seconds. For multiple ranks, write to a file with `-w` and replay it later. On a cgroup v2 worker, set `POD_UID` to the Pod UID and adjust the rank count to match the local processes.
+
+```bash
+sudo ./bin/efadump -i ofi --pid "$PID" -Q out --duration 5s
+sudo ./bin/efadump -i ofi -Q out --comm all_reduce_perf --pod-uid "$POD_UID" \
+  --expect-pids 8 --wait --wait-timeout 90s --duration 5s -w ranks.pcapng
+sudo ./bin/efadump -r ranks.pcapng -q -c 20
+```
+
+Read the final counters on stderr for each PID. The return probe attaches first and detaches last.
+
+| Counter | What it counts |
+| --- | --- |
+| `ofi_attach_orphans` | OFI returns without a matching entry during setup. |
+| `ofi_detach_orphans` | OFI returns without a matching entry during teardown. |
+| `orphan_exits` | Unmatched OFI returns during active tracing and all unmatched driver returns. A call that began during setup can return after activation. |
+| `ring_dropped` | Events the tracer could not write to the ring buffer. A nonzero value means the capture is incomplete. |
+
+On a busy rank, expect roughly **call rate × time between removing the entry and return probes** unmatched returns at detach. At 260,000 calls/s over 0.1 s, that is about 26,000. Keep these counts separate from ring drops.
+
+In the [v0.8.0 H200 test](VALIDATION.md#live-attachment-on-h200), the eight-rank file capture dropped about 20% of trace events and a late eight-rank text capture dropped about 60%. The runs started at different times. Even with `-w`, check `ring_dropped` before using event totals. If it grows, select fewer ranks or narrow the probe set with `--ofi-ops`.
 
 ### Check provider symbols
 
@@ -867,7 +889,7 @@ For Lua alone, copy [efadump.lua](../wireshark/efadump.lua) to the personal Lua 
 
 - **No driver events.** Start tracing before registration. A provider cache can satisfy later calls without a new driver registration.
 - **No provider symbols.** Check the mapped library and debug build ID. Use `driver` or the trace hook if the provider was stripped.
-- **Missing records.** Inspect `ring_dropped`, `map_failures`, `orphan_exits`, `bad_metadata` and `stale_calls`. Check [OFI attachment and teardown counts](#inspect-nccl-writes) separately. Zero counts cannot rule out missing symbols or work initiated on the device.
+- **Missing records.** Inspect `ring_dropped`, `map_failures`, `orphan_exits`, `bad_metadata` and `stale_calls`. Check [OFI attachment and teardown counts](#interpret-ofi-counters) separately. Zero counts cannot rule out missing symbols or work initiated on the device.
 - **High overhead.** Start with the driver or [limit OFI overhead](#limit-ofi-overhead) using `--ofi-ops mr`.
 
 See [Validation](VALIDATION.md) for the single-node hardware test and [Security](../SECURITY.md) for capture handling.

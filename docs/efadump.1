@@ -470,6 +470,9 @@ Unmatched returns during these transitions appear in
 .B ofi_attach_orphans
 and
 .BR ofi_detach_orphans .
+On a busy rank, the detach count is roughly the call rate multiplied
+by the time between removing the entry and return probes.
+At 260,000 calls per second, a 0.1 second gap can produce 26,000 returns.
 The
 .B orphan_exits
 counter covers unmatched OFI returns during active tracing, including
@@ -477,6 +480,10 @@ calls that began during setup, and all unmatched driver returns.
 Check
 .B ring_dropped
 separately for ring buffer loss.
+Start with one rank for five seconds.
+For multiple ranks, save with
+.B \-w
+and check ring drops for each PID before interpreting totals.
 .SH EXAMPLES
 An MR-only capture contains no writes.
 To inspect individual write lengths, use a short capture on a rank
