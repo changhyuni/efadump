@@ -113,12 +113,24 @@ establish remote completion. The capture contains no raw SRD packets,
 addresses, RDMA keys or application data. Use only on authorized jobs.
 .SH SOURCES
 .TP
-.B \-D
+.BR \-D ", " \-\-list\-interfaces
 List event sources. Select one by name or number with
-.BR \-i .
+.B \-i
+or
+.BR \-\-interface .
 .TP
-.B \-L
-Show the Wireshark Upper PDU link type.
+.BR \-L ", " \-\-list\-data\-link\-types
+Show the Wireshark Upper PDU link type. Use with or without \-i.
+.TP
+.BR \-y ", " \-\-linktype " TYPE"
+Accept WIRESHARK_UPPER_PDU or 252.
+.TP
+.BR \-s ", " \-\-snapshot\-length " N"
+Use 0 for full metadata. A nonzero limit must be at least 65535
+so an event can always be replayed in full.
+.TP
+.BR \-p ", " \-\-no\-promiscuous\-mode
+Capture never enables promiscuous mode.
 .TP
 .BR "\-i driver" ", " "\-i ofi" ", " "\-i both"
 Trace supported driver, libfabric provider or both sets of functions on
@@ -161,7 +173,7 @@ Use \-vv for the full available verifier log.
 Stop after the specified live window. Default 10s. Use 0 for a run
 until the target exits, the match limit is reached or the user interrupts.
 .TP
-.B \-B KiB
+.BR \-B ", " \-\-buffer\-size " KiB"
 Per-process ring size, a power of two from 4 to 262144. Default 4096.
 Combined limit 262144 KiB.
 .TP
@@ -366,8 +378,19 @@ error, accepted, driver, ofi, hook, dmabuf, synthetic and incomplete.
 .B \-F FILE
 Read the expression from a file. A # introduces a line comment.
 .TP
+.BR \-Q ", " \-\-direction " in|out|inout"
+Select requested data movement from the local process.
+Use in for READ, RECV and TRECV or out for WRITE, SEND and TSEND.
+The default inout keeps all operations including MR and CQ.
+The terms inbound and outbound also work in expressions.
+Direction narrows live OFI probe selection.
+A retry or failed call can match. Use counters \-\-directions for port totals.
+.TP
+.B \-\-skip N
+Skip N matching events before printing and writing.
+.TP
 .B \-c N
-Stop after N matching events.
+Stop after N further matching events.
 .TP
 .B \-\-errors
 Keep errors and retryable returns.
@@ -381,6 +404,15 @@ Write new pcapng or use \- for stdout. Existing paths are refused.
 Use
 .B \-\-print
 to display matches while saving to a named file.
+Text options alone leave the binary stream unchanged.
+.TP
+.B \-\-print\-sampling N
+Print every Nth match. With a named output file this enables printing
+while saving every selected event. Sampling, numbering and \-\-count
+include skipped matches in their counts and continue across input files.
+.TP
+.BR \-n ", " \-nn ", " \-l ", " \-U ", " \-\-packet\-buffered ", " \-\-immediate\-mode
+Numeric output and immediate writes are already enabled.
 .TP
 .B \-C SIZE
 Rotate before exceeding the size. Bare values mean decimal MB.
@@ -404,11 +436,22 @@ delta from the first displayed event. The default is UTC time of day.
 .BR \-\-nano ", " \-\-micro
 Control display precision. These options cannot restore missing precision.
 .TP
-.B \-\-number
-Number the displayed events.
+.BR \-# ", " \-\-number
+Show the original match number.
+.TP
+.B \-e
+Show the Upper PDU link type.
+.TP
+.B \-\-lengths
+Print captured and original Upper PDU lengths in bytes.
+Use the event bytes field for the request size.
 .TP
 .BR \-A ", " \-x ", " \-X
 Dump normalized event metadata as ASCII, hex or both.
+.TP
+.BR \-xx ", " \-XX
+Include the Upper PDU header rebuilt from validated event fields.
+Free-form capture metadata is excluded.
 .TP
 .BR \-\-json ", " \-\-count
 Print JSON Lines or the match count alone.
@@ -423,7 +466,7 @@ Pairing resets per input and pcapng section. An unmatched registration
 may extend beyond the observation window.
 .SH EXAMPLES
 .nf
-efadump \-i demo \-c 2 'write and bytes >= 1MiB'
+efadump \-nnvv \-i demo \-Q out \-c 2 'write and bytes >= 1MiB'
 efadump \-r job.pcapng \-ttt 'retry or error'
 efadump \-r job.pcapng \-v 'cq_err and prov_errno = 13'
 efadump explain nccl \-\-json < job.log
